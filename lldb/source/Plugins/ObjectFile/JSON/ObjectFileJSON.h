@@ -86,7 +86,7 @@ public:
 
   Strata CalculateStrata() override { return eStrataUser; }
 
-  bool SetLoadAddress(Target &target, lldb::addr_t value,
+  bool SetLoadAddress(Target &target, const lldb_private::ProcessAddress &value,
                       bool value_is_offset) override;
 
   static bool MagicBytesMatch(lldb::DataExtractorSP extractor_sp);

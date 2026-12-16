@@ -1152,8 +1152,10 @@ size_t ObjectFileWasm::ReadSectionData(Section *section,
   return dst_len;
 }
 
-bool ObjectFileWasm::SetLoadAddress(Target &target, lldb::addr_t load_address,
+bool ObjectFileWasm::SetLoadAddress(Target &target,
+                                    const ProcessAddress &process_value,
                                     bool value_is_offset) {
+  lldb::addr_t load_address = process_value.GetValue();
   /// In WebAssembly, linear memory is disjointed from code space. The VM can
   /// load multiple instances of a module, which logically share the same code.
   /// We represent a wasm32 code address with 64-bits, like:

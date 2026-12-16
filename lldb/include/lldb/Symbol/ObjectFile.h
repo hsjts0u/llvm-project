@@ -390,10 +390,15 @@ public:
   ///
   /// \return
   ///     Returns true iff any section's load address changed.
-  virtual bool SetLoadAddress(Target &target, lldb::addr_t value,
+  virtual bool SetLoadAddress(Target &target, const ProcessAddress &value,
                               bool value_is_offset) {
     return false;
   }
+
+  /// Whether SetLoadAddress loads the sections in the address space of its
+  /// address. An object file that does not can only be loaded in the default
+  /// address space.
+  virtual bool SupportsLoadAddressSpaces() const { return false; }
 
   /// Gets whether endian swapping should occur when extracting data from this
   /// object file.

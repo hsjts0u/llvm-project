@@ -250,8 +250,10 @@ void ObjectFileJSON::CreateSections(SectionList &unified_section_list) {
   }
 }
 
-bool ObjectFileJSON::SetLoadAddress(Target &target, lldb::addr_t value,
+bool ObjectFileJSON::SetLoadAddress(Target &target,
+                                    const ProcessAddress &process_value,
                                     bool value_is_offset) {
+  lldb::addr_t value = process_value.GetValue();
   Log *log(GetLog(LLDBLog::DynamicLoader));
   if (!m_sections_up)
     return true;

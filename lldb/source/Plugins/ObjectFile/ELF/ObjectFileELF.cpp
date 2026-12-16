@@ -765,8 +765,10 @@ bool ObjectFileELF::IsExecutable() const {
   return ((m_header.e_type & ET_EXEC) != 0) || (m_header.e_entry != 0);
 }
 
-bool ObjectFileELF::SetLoadAddress(Target &target, lldb::addr_t value,
+bool ObjectFileELF::SetLoadAddress(Target &target,
+                                   const ProcessAddress &process_value,
                                    bool value_is_offset) {
+  lldb::addr_t value = process_value.GetValue();
   ModuleSP module_sp = GetModule();
   if (module_sp) {
     size_t num_loaded_sections = 0;
@@ -814,7 +816,9 @@ bool ObjectFileELF::SetLoadAddress(Target &target, lldb::addr_t value,
           if (GetAddressByteSize() == 4)
             load_addr &= 0xFFFFFFFF;
 
-          if (target.SetSectionLoadAddress(section_sp, load_addr))
+          if (target.SetSectionLoadAddress(
+                  section_sp,
+                  ProcessAddress(load_addr, process_value.GetAddressSpace())))
             ++num_loaded_sections;
         }
       }

@@ -468,8 +468,10 @@ bool ObjectFilePECOFF::ParseHeader() {
   return false;
 }
 
-bool ObjectFilePECOFF::SetLoadAddress(Target &target, addr_t value,
+bool ObjectFilePECOFF::SetLoadAddress(Target &target,
+                                      const ProcessAddress &process_value,
                                       bool value_is_offset) {
+  lldb::addr_t value = process_value.GetValue();
   bool changed = false;
   ModuleSP module_sp = GetModule();
   if (module_sp) {

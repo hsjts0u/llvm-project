@@ -211,10 +211,9 @@ DynamicLoaderPOSIXDYLD::GetLoadedModuleLinkAddr(const ModuleSP &module_sp) {
   return std::nullopt;
 }
 
-void DynamicLoaderPOSIXDYLD::UpdateLoadedSections(ModuleSP module,
-                                                  addr_t link_map_addr,
-                                                  addr_t base_addr,
-                                                  bool base_addr_is_offset) {
+void DynamicLoaderPOSIXDYLD::UpdateLoadedSections(
+    ModuleSP module, addr_t link_map_addr, const ProcessAddress &base_addr,
+    bool base_addr_is_offset) {
   SetLoadedModule(module, link_map_addr);
 
   UpdateLoadedSectionsCommon(module, base_addr, base_addr_is_offset);
@@ -654,10 +653,9 @@ ModuleSP DynamicLoaderPOSIXDYLD::LoadInterpreterModule() {
   return nullptr;
 }
 
-ModuleSP DynamicLoaderPOSIXDYLD::LoadModuleAtAddress(const FileSpec &file,
-                                                     addr_t link_map_addr,
-                                                     addr_t base_addr,
-                                                     bool base_addr_is_offset) {
+ModuleSP DynamicLoaderPOSIXDYLD::LoadModuleAtAddress(
+    const FileSpec &file, addr_t link_map_addr, const ProcessAddress &base_addr,
+    bool base_addr_is_offset) {
   if (ModuleSP module_sp = DynamicLoader::LoadModuleAtAddress(
           file, link_map_addr, base_addr, base_addr_is_offset))
     return module_sp;
@@ -669,12 +667,15 @@ ModuleSP DynamicLoaderPOSIXDYLD::LoadModuleAtAddress(const FileSpec &file,
   // assumes base_addr is the real address, even though it actually is a load
   // bias), but it happens to work on android because app_process has a file
   // address of zero.
-  // This should be removed after we drop support for android-23.
-  if (m_process->GetTarget().GetArchitecture().GetTriple().isAndroid()) {
+  // This should be removed after we drop support for android-23. The memory
+  // regions describe the default address space.
+  if (m_process->GetTarget().GetArchitecture().GetTriple().isAndroid() &&
+      base_addr.IsInDefaultAddressSpace()) {
     MemoryRegionInfo memory_info;
-    Status error = m_process->GetMemoryRegionInfo(base_addr, memory_info);
+    Status error =
+        m_process->GetMemoryRegionInfo(base_addr.GetValue(), memory_info);
     if (error.Success() && memory_info.GetMapped() &&
-        memory_info.GetRange().GetRangeBase() == base_addr &&
+        memory_info.GetRange().GetRangeBase() == base_addr.GetValue() &&
         !(memory_info.GetName().IsEmpty())) {
       if (ModuleSP module_sp = DynamicLoader::LoadModuleAtAddress(
               FileSpec(memory_info.GetName().GetStringRef()), link_map_addr,

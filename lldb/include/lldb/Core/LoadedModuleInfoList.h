@@ -53,6 +53,13 @@ public:
       return m_has[e_has_base];
     }
 
+    void set_base_address_space(lldb::addr_space_t address_space) {
+      m_base_address_space = address_space;
+    }
+    lldb::addr_space_t get_base_address_space() const {
+      return m_base_address_space;
+    }
+
     void set_base_is_offset(bool is_offset) { m_base_is_offset = is_offset; }
     bool get_base_is_offset(bool &out) const {
       out = m_base_is_offset;
@@ -88,8 +95,10 @@ public:
           return false;
       }
 
-      return (m_base == rhs.m_base) && (m_link_map == rhs.m_link_map) &&
-             (m_dynamic == rhs.m_dynamic) && (m_name == rhs.m_name);
+      return (m_base == rhs.m_base) &&
+             (m_base_address_space == rhs.m_base_address_space) &&
+             (m_link_map == rhs.m_link_map) && (m_dynamic == rhs.m_dynamic) &&
+             (m_name == rhs.m_name);
     }
 
   protected:
@@ -97,6 +106,7 @@ public:
     std::string m_name;
     lldb::addr_t m_link_map = LLDB_INVALID_ADDRESS;
     lldb::addr_t m_base = LLDB_INVALID_ADDRESS;
+    lldb::addr_space_t m_base_address_space = LLDB_DEFAULT_ADDRESS_SPACE_ID;
     bool m_base_is_offset = false;
     lldb::addr_t m_dynamic = LLDB_INVALID_ADDRESS;
   };

@@ -49,8 +49,10 @@ lldb_private::Address ObjectFilePlaceholder::GetBaseAddress() {
   return lldb_private::Address(m_sections_up->GetSectionAtIndex(0), 0);
 }
 
-bool ObjectFilePlaceholder::SetLoadAddress(Target &target, addr_t value,
+bool ObjectFilePlaceholder::SetLoadAddress(Target &target,
+                                           const ProcessAddress &process_value,
                                            bool value_is_offset) {
+  lldb::addr_t value = process_value.GetValue();
   assert(!value_is_offset);
   assert(value == m_base);
 

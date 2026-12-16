@@ -114,7 +114,8 @@ public:
 
   Strata CalculateStrata() override { return eStrataUser; }
 
-  bool SetLoadAddress(lldb_private::Target &target, lldb::addr_t value,
+  bool SetLoadAddress(lldb_private::Target &target,
+                      const lldb_private::ProcessAddress &value,
                       bool value_is_offset) override;
 
   /// A global has no bytes in the module to read, so serve its initial value

@@ -1239,32 +1239,33 @@ GDBRemoteCommunicationClient::GetProcessStandaloneBinaries() {
   return m_binary_addresses;
 }
 
-std::vector<AddressSpaceInfo> GDBRemoteCommunicationClient::GetAddressSpaces() {
+llvm::Expected<std::vector<AddressSpaceInfo>>
+GDBRemoteCommunicationClient::GetAddressSpaces() {
   if (!m_supports_address_spaces)
-    return {};
+    return std::vector<AddressSpaceInfo>();
 
   StringExtractorGDBRemote response;
   response.SetResponseValidatorToJSON();
   if (SendPacketAndWaitForResponse("jAddressSpacesInfo", response) !=
       PacketResult::Success)
-    return {};
+    return llvm::createStringError("failed to send jAddressSpacesInfo");
 
-  if (response.IsUnsupportedResponse() || response.IsErrorResponse()) {
+  if (response.IsUnsupportedResponse()) {
     m_supports_address_spaces = false;
-    return {};
+    return std::vector<AddressSpaceInfo>();
   }
+  if (response.IsErrorResponse())
+    return llvm::createStringErrorV("jAddressSpacesInfo failed: {0}",
+                                    response.GetStringRef());
 
   llvm::Expected<std::vector<AddressSpaceInfo>> info =
       llvm::json::parse<std::vector<AddressSpaceInfo>>(response.Peek(),
                                                        "AddressSpaceInfo");
-  if (info)
-    return std::move(*info);
-
-  Log *log = GetLog(GDBRLog::Process);
-  LLDB_LOG_ERROR(log, info.takeError(),
-                 "malformed jAddressSpacesInfo response '{1}': {0}",
-                 response.GetStringRef());
-  return {};
+  if (!info)
+    return llvm::createStringErrorV(
+        "malformed jAddressSpacesInfo response '{0}': {1}",
+        response.GetStringRef(), llvm::toString(info.takeError()));
+  return info;
 }
 
 bool GDBRemoteCommunicationClient::GetGDBServerVersion() {

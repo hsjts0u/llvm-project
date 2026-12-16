@@ -2681,3 +2681,70 @@ TEST_F(MemoryTest, TestReadAndWriteValuesInAddressSpace) {
   const std::vector<ProcessAddress> expected_writes = {addr, addr + 8};
   EXPECT_EQ(process_sp->m_writes, expected_writes);
 }
+
+namespace {
+// An object file that keeps the address that it was loaded at, and that may
+// load its sections in the address space of that address.
+class LoadableObjectFile : public InMemoryObjectFile {
+public:
+  LoadableObjectFile(const lldb::ModuleSP &module_sp,
+                     const lldb::ProcessSP &process_sp,
+                     bool supports_address_spaces)
+      : InMemoryObjectFile(module_sp, process_sp),
+        m_supports_address_spaces(supports_address_spaces) {}
+
+  bool SetLoadAddress(Target &, const ProcessAddress &value, bool) override {
+    m_load_addresses.push_back(value);
+    return true;
+  }
+
+  bool SupportsLoadAddressSpaces() const override {
+    return m_supports_address_spaces;
+  }
+
+  std::vector<ProcessAddress> m_load_addresses;
+
+private:
+  bool m_supports_address_spaces;
+};
+
+// A module with the object file that it is given.
+class ModuleWithObjectFile : public Module {
+public:
+  ModuleWithObjectFile() : Module(ModuleSpec()) {}
+  ObjectFile *GetObjectFile() override { return m_object_file; }
+  ObjectFile *m_object_file = nullptr;
+};
+} // namespace
+
+// A module whose object file can only be loaded in the default address space
+// is not loaded there for an address in another one.
+TEST_F(MemoryTest, TestSetLoadAddressInAddressSpace) {
+  AddressSpaceTestTarget test;
+  ASSERT_TRUE(test.process_sp);
+  const ProcessAddress default_addr(0x1000);
+  const ProcessAddress other_addr(0x1000, AddressSpaceProcess::g_addr_space);
+
+  for (bool supports_address_spaces : {false, true}) {
+    auto module_sp = std::make_shared<ModuleWithObjectFile>();
+    LoadableObjectFile object_file(module_sp, test.process_sp,
+                                   supports_address_spaces);
+    module_sp->m_object_file = &object_file;
+
+    bool changed = false;
+    EXPECT_TRUE(module_sp->SetLoadAddress(*test.target_sp, default_addr, false,
+                                          changed));
+    EXPECT_TRUE(changed);
+
+    changed = false;
+    EXPECT_EQ(
+        module_sp->SetLoadAddress(*test.target_sp, other_addr, false, changed),
+        supports_address_spaces);
+    EXPECT_EQ(changed, supports_address_spaces);
+
+    std::vector<ProcessAddress> expected = {default_addr};
+    if (supports_address_spaces)
+      expected.push_back(other_addr);
+    EXPECT_EQ(object_file.m_load_addresses, expected);
+  }
+}
