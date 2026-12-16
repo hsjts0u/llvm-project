@@ -162,8 +162,8 @@ public:
   Status
   WriteObjectFile(std::vector<ObjectFile::LoadableData> entries) override;
 
-  size_t DoWriteMemory(lldb::addr_t addr, const void *buf, size_t size,
-                       Status &error) override;
+  size_t DoWriteMemory(const ProcessAddress &process_addr, const void *buf,
+                       size_t size, Status &error) override;
 
   lldb::addr_t DoAllocateMemory(size_t size, uint32_t permissions,
                                 Status &error) override;

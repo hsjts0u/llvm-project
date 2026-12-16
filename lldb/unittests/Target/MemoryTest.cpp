@@ -2531,3 +2531,153 @@ TEST_F(MemoryTest, TestStepOverBreakpointInAddressSpace) {
   ASSERT_EQ(test.process_sp->m_enabled_sites.size(), 2u);
   EXPECT_EQ(test.process_sp->m_enabled_sites[1], default_pc);
 }
+
+namespace {
+// A process that takes every write.
+class WritableProcess : public DummyProcess {
+public:
+  using DummyProcess::DummyProcess;
+
+  size_t DoWriteMemory(const ProcessAddress &process_addr, const void *buf,
+                       size_t size, Status &error) override {
+    m_writes.push_back(process_addr);
+    return size;
+  }
+
+  std::vector<ProcessAddress> m_writes;
+};
+} // namespace
+
+// A flat aperture shows the memory of an address space in the default one. A
+// write that names the address space is a write to that memory there, which
+// has the memory cache and the breakpoint sites.
+TEST_F(MemoryTest, TestWriteThroughAperture) {
+  ArchSpec arch("x86_64-apple-macosx-");
+  Platform::SetHostPlatform(PlatformRemoteMacOSX::CreateInstance(true, &arch));
+  DebuggerSP debugger_sp = Debugger::CreateInstance();
+  ASSERT_TRUE(debugger_sp);
+  TargetSP target_sp = CreateTarget(debugger_sp, arch);
+  ASSERT_TRUE(target_sp);
+  std::shared_ptr<WritableProcess> process_sp =
+      CreateProcess<WritableProcess>(target_sp);
+  ASSERT_TRUE(process_sp);
+
+  const lldb::addr_space_t aperture_space = 3;
+  const lldb::addr_space_t plain_space = 7;
+  const lldb::addr_t aperture_base = 0x100000;
+  process_sp->SetAddressSpaces({
+      {"aperture", aperture_space, /*is_thread_specific=*/false,
+       FlatAperture{aperture_base, /*size=*/0x1000, /*pointer_unit=*/1}},
+      {"plain", plain_space, /*is_thread_specific=*/false, std::nullopt},
+  });
+  process_sp->SetMaxReadSize(1 << 20);
+
+  // The byte at pointer 0x10 of the address space, in the default one.
+  auto read_byte = [&]() -> char {
+    char byte = 0;
+    Status error;
+    EXPECT_EQ(process_sp->ReadMemory(aperture_base + 0x10, &byte, 1, error),
+              1u);
+    return byte;
+  };
+
+  process_sp->SetFiller('A');
+  EXPECT_EQ(read_byte(), 'A');
+  // The memory cache has the byte now.
+  process_sp->SetFiller('B');
+  EXPECT_EQ(read_byte(), 'A');
+
+  // A write to an address space with no aperture leaves the cache as it is.
+  const char data[4] = {};
+  Status error;
+  EXPECT_EQ(process_sp->WriteMemory(ProcessAddress(0x10, plain_space), data,
+                                    sizeof(data), error),
+            sizeof(data));
+  EXPECT_EQ(read_byte(), 'A');
+
+  EXPECT_EQ(process_sp->WriteMemory(ProcessAddress(0x10, aperture_space), data,
+                                    sizeof(data), error),
+            sizeof(data));
+  EXPECT_EQ(read_byte(), 'B');
+
+  // A write that goes on past the end of the aperture is to the address
+  // space. It drops the cache of the part that the aperture shows.
+  auto read_last_byte = [&]() -> char {
+    char byte = 0;
+    Status error;
+    EXPECT_EQ(process_sp->ReadMemory(aperture_base + 0xfff, &byte, 1, error),
+              1u);
+    return byte;
+  };
+  EXPECT_EQ(read_last_byte(), 'B');
+  process_sp->SetFiller('C');
+  EXPECT_EQ(read_last_byte(), 'B');
+  EXPECT_EQ(process_sp->WriteMemory(ProcessAddress(0xffe, aperture_space), data,
+                                    sizeof(data), error),
+            sizeof(data));
+  EXPECT_EQ(read_last_byte(), 'C');
+
+  // So is a write that the aperture has nothing of.
+  EXPECT_EQ(process_sp->WriteMemory(ProcessAddress(0x2000, aperture_space),
+                                    data, sizeof(data), error),
+            sizeof(data));
+
+  const std::vector<ProcessAddress> expected_writes = {
+      ProcessAddress(0x10, plain_space), ProcessAddress(aperture_base + 0x10),
+      ProcessAddress(0xffe, aperture_space),
+      ProcessAddress(0x2000, aperture_space)};
+  EXPECT_EQ(process_sp->m_writes, expected_writes);
+}
+
+// The functions that read or write a value with Process::ReadMemory and
+// Process::WriteMemory take the address space of the value too.
+TEST_F(MemoryTest, TestReadAndWriteValuesInAddressSpace) {
+  ArchSpec arch("x86_64-apple-macosx-");
+  Platform::SetHostPlatform(PlatformRemoteMacOSX::CreateInstance(true, &arch));
+  DebuggerSP debugger_sp = Debugger::CreateInstance();
+  ASSERT_TRUE(debugger_sp);
+  TargetSP target_sp = CreateTarget(debugger_sp, arch);
+  ASSERT_TRUE(target_sp);
+  std::shared_ptr<WritableProcess> process_sp =
+      CreateProcess<WritableProcess>(target_sp);
+  ASSERT_TRUE(process_sp);
+
+  const lldb::addr_space_t space = 7;
+  process_sp->SetAddressSpaces(
+      {{"plain", space, /*is_thread_specific=*/false, std::nullopt}});
+  process_sp->SetMaxReadSize(1 << 20);
+  const ProcessAddress addr(0x10, space);
+
+  // The default address space has other bytes at the address, and the memory
+  // cache holds them.
+  process_sp->SetFiller('A');
+  Status error;
+  EXPECT_EQ(process_sp->ReadUnsignedIntegerFromMemory(0x10, 1, 0, error),
+            uint64_t('A'));
+  process_sp->SetFiller('B');
+  EXPECT_EQ(process_sp->ReadUnsignedIntegerFromMemory(0x10, 1, 0, error),
+            uint64_t('A'));
+
+  EXPECT_EQ(process_sp->ReadUnsignedIntegerFromMemory(addr, 2, 0, error),
+            0x4242u);
+  EXPECT_EQ(process_sp->ReadSignedIntegerFromMemory(addr, 4, 0, error),
+            0x42424242);
+  EXPECT_THAT_EXPECTED(process_sp->ReadPointerFromMemory(addr),
+                       llvm::HasValue(0x4242424242424242u));
+  Scalar scalar;
+  EXPECT_EQ(
+      process_sp->ReadScalarIntegerFromMemory(addr, 4, false, scalar, error),
+      4u);
+  EXPECT_EQ(scalar.ULongLong(), 0x42424242u);
+
+  // The process has 16 more bytes to read.
+  process_sp->SetMaxReadSize(16);
+  std::string str;
+  EXPECT_EQ(process_sp->ReadCStringFromMemory(addr, str, error), 16u);
+  EXPECT_EQ(str, std::string(16, 'B'));
+
+  EXPECT_TRUE(process_sp->WritePointerToMemory(addr, 0x1234, error));
+  EXPECT_EQ(process_sp->WriteScalarToMemory(addr + 8, Scalar(1), 4, error), 4u);
+  const std::vector<ProcessAddress> expected_writes = {addr, addr + 8};
+  EXPECT_EQ(process_sp->m_writes, expected_writes);
+}

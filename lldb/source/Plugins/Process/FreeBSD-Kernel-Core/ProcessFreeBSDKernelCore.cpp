@@ -300,9 +300,11 @@ void ProcessFreeBSDKernelCore::RefreshStateAfterStop() {
   }
 }
 
-size_t ProcessFreeBSDKernelCore::DoWriteMemory(lldb::addr_t addr,
-                                               const void *buf, size_t size,
-                                               Status &error) {
+size_t
+ProcessFreeBSDKernelCore::DoWriteMemory(const ProcessAddress &process_addr,
+                                        const void *buf, size_t size,
+                                        Status &error) {
+  lldb::addr_t addr = process_addr.GetValue();
   if (GetGlobalPluginProperties().GetReadOnly()) {
     error = Status::FromErrorString(
         "Memory writes are currently disabled. You can enable them with "

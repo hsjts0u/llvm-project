@@ -206,6 +206,13 @@ LLDB_NUMBER_TYPEMAP(enum SWIGTYPE);
   $1 = (void *)luaL_checklstring(L, $input, &$2);
 }
 
+// Typecheck so that an overloaded method that takes these bytes, such as
+// SBProcess::WriteMemory, can tell them from another argument.
+
+%typemap(typecheck, precedence=SWIG_TYPECHECK_STRING) (const void *buf, size_t size) {
+  $1 = lua_isstring(L, $input);
+}
+
 //===----------------------------------------------------------------------===//
 
 // Typemap for handling char ** in SBTarget::LaunchSimple, SBTarget::Launch...

@@ -2432,11 +2432,11 @@ Process::ReadCStringsFromMemory(llvm::ArrayRef<lldb::addr_t> addresses) {
   return output_strs;
 }
 
-size_t Process::ReadCStringFromMemory(addr_t addr, std::string &out_str,
-                                      Status &error) {
+size_t Process::ReadCStringFromMemory(const ProcessAddress &addr,
+                                      std::string &out_str, Status &error) {
   char buf[g_string_read_width];
   out_str.clear();
-  addr_t curr_addr = addr;
+  ProcessAddress curr_addr = addr;
   while (true) {
     size_t length = ReadCStringFromMemory(curr_addr, buf, sizeof(buf), error);
     if (length == 0)
@@ -2445,7 +2445,7 @@ size_t Process::ReadCStringFromMemory(addr_t addr, std::string &out_str,
     // If we got "length - 1" bytes, we didn't get the whole C string, we need
     // to read some more characters
     if (length == sizeof(buf) - 1)
-      curr_addr += length;
+      curr_addr = curr_addr + length;
     else
       break;
   }
@@ -2454,7 +2454,7 @@ size_t Process::ReadCStringFromMemory(addr_t addr, std::string &out_str,
 
 // Deprecated in favor of ReadStringFromMemory which has wchar support and
 // correct code to find null terminators.
-size_t Process::ReadCStringFromMemory(addr_t addr, char *dst,
+size_t Process::ReadCStringFromMemory(const ProcessAddress &addr, char *dst,
                                       size_t dst_max_len,
                                       Status &result_error) {
   size_t total_cstr_len = 0;
@@ -2462,14 +2462,14 @@ size_t Process::ReadCStringFromMemory(addr_t addr, char *dst,
     result_error.Clear();
     // NULL out everything just to be safe
     memset(dst, 0, dst_max_len);
-    addr_t curr_addr = addr;
+    ProcessAddress curr_addr = addr;
     const size_t cache_line_size = m_memory_cache.GetMemoryCacheLineSize();
     size_t bytes_left = dst_max_len - 1;
     char *curr_dst = dst;
 
     while (bytes_left > 0) {
       addr_t cache_line_bytes_left =
-          cache_line_size - (curr_addr % cache_line_size);
+          cache_line_size - (curr_addr.GetValue() % cache_line_size);
       addr_t bytes_to_read =
           std::min<addr_t>(bytes_left, cache_line_bytes_left);
       Status error;
@@ -2488,7 +2488,7 @@ size_t Process::ReadCStringFromMemory(addr_t addr, char *dst,
         break;
 
       curr_dst += bytes_read;
-      curr_addr += bytes_read;
+      curr_addr = curr_addr + bytes_read;
       bytes_left -= bytes_read;
     }
   } else {
@@ -2535,12 +2535,12 @@ size_t Process::ReadMemoryFromInferior(const ProcessAddress &process_addr,
   return bytes_read;
 }
 
-uint64_t Process::ReadUnsignedIntegerFromMemory(lldb::addr_t vm_addr,
+uint64_t Process::ReadUnsignedIntegerFromMemory(const ProcessAddress &addr,
                                                 size_t integer_byte_size,
                                                 uint64_t fail_value,
                                                 Status &error) {
   Scalar scalar;
-  if (ReadScalarIntegerFromMemory(vm_addr, integer_byte_size, false, scalar,
+  if (ReadScalarIntegerFromMemory(addr, integer_byte_size, false, scalar,
                                   error))
     return scalar.ULongLong(fail_value);
   return fail_value;
@@ -2585,21 +2585,21 @@ Process::ReadUnsignedIntegersFromMemory(llvm::ArrayRef<addr_t> addresses,
   return result;
 }
 
-int64_t Process::ReadSignedIntegerFromMemory(lldb::addr_t vm_addr,
+int64_t Process::ReadSignedIntegerFromMemory(const ProcessAddress &addr,
                                              size_t integer_byte_size,
                                              int64_t fail_value,
                                              Status &error) {
   Scalar scalar;
-  if (ReadScalarIntegerFromMemory(vm_addr, integer_byte_size, true, scalar,
-                                  error))
+  if (ReadScalarIntegerFromMemory(addr, integer_byte_size, true, scalar, error))
     return scalar.SLongLong(fail_value);
   return fail_value;
 }
 
-llvm::Expected<addr_t> Process::ReadPointerFromMemory(lldb::addr_t vm_addr) {
+llvm::Expected<addr_t>
+Process::ReadPointerFromMemory(const ProcessAddress &addr) {
   Scalar scalar;
   Status error;
-  if (ReadScalarIntegerFromMemory(vm_addr, GetAddressByteSize(), false, scalar,
+  if (ReadScalarIntegerFromMemory(addr, GetAddressByteSize(), false, scalar,
                                   error)) {
     assert(scalar.GetType() == Scalar::e_int &&
            "a successful read always yields an integer");
@@ -2608,7 +2608,7 @@ llvm::Expected<addr_t> Process::ReadPointerFromMemory(lldb::addr_t vm_addr) {
   if (error.Fail())
     return error.ToError();
   return llvm::createStringError(
-      "failed to read pointer from memory at 0x%" PRIx64, vm_addr);
+      "failed to read pointer from memory at 0x%" PRIx64, addr.GetValue());
 }
 
 llvm::SmallVector<std::optional<addr_t>>
@@ -2617,20 +2617,20 @@ Process::ReadPointersFromMemory(llvm::ArrayRef<addr_t> ptr_locs) {
   return ReadUnsignedIntegersFromMemory(ptr_locs, ptr_size);
 }
 
-bool Process::WritePointerToMemory(lldb::addr_t vm_addr, lldb::addr_t ptr_value,
-                                   Status &error) {
+bool Process::WritePointerToMemory(const ProcessAddress &addr,
+                                   lldb::addr_t ptr_value, Status &error) {
   Scalar scalar;
   const uint32_t addr_byte_size = GetAddressByteSize();
   if (addr_byte_size <= 4)
     scalar = (uint32_t)ptr_value;
   else
     scalar = ptr_value;
-  return WriteScalarToMemory(vm_addr, scalar, addr_byte_size, error) ==
+  return WriteScalarToMemory(addr, scalar, addr_byte_size, error) ==
          addr_byte_size;
 }
 
-size_t Process::WriteMemoryPrivate(addr_t addr, const void *buf, size_t size,
-                                   Status &error) {
+size_t Process::WriteMemoryPrivate(const ProcessAddress &addr, const void *buf,
+                                   size_t size, Status &error) {
   size_t bytes_written = 0;
   const uint8_t *bytes = (const uint8_t *)buf;
 
@@ -2645,8 +2645,45 @@ size_t Process::WriteMemoryPrivate(addr_t addr, const void *buf, size_t size,
   return bytes_written;
 }
 
-size_t Process::WriteMemory(addr_t addr, const void *buf, size_t size,
-                            Status &error) {
+size_t Process::WriteMemory(const ProcessAddress &process_addr, const void *buf,
+                            size_t size, Status &error) {
+  if (!process_addr.IsInDefaultAddressSpace()) {
+    llvm::Expected<AddressSpaceInfo> info =
+        GetAddressSpaceInfo(process_addr.GetAddressSpace());
+    if (!info) {
+      error = Status::FromError(info.takeError());
+      return 0;
+    }
+
+    // A flat aperture shows the memory of the address space in the default
+    // one too, where the memory cache and the breakpoint sites are. Write
+    // the memory there.
+    if (info->flat_aperture) {
+      const FlatAperture &aperture = *info->flat_aperture;
+      llvm::Expected<ProcessAddress> alias = PointerToLoadAddress(
+          process_addr.GetValue(), process_addr.GetAddressSpace());
+      if (alias) {
+        const uint64_t offset = alias->GetValue() - aperture.base;
+        if (aperture.size == 0 || size <= aperture.size - offset)
+          return WriteMemory(*alias, buf, size, error);
+        // The write goes on past the end of the aperture. It is to the
+        // address space, so drop the cache of the part that the aperture
+        // shows.
+        m_memory_cache.Flush(alias->GetValue(), aperture.size - offset);
+      } else {
+        llvm::consumeError(alias.takeError());
+      }
+    }
+
+    // Any other address space bypasses the memory cache, and has no
+    // breakpoint site that patches its memory.
+    if (buf == nullptr || size == 0)
+      return 0;
+    m_mod_id.BumpMemoryID();
+    return WriteMemoryPrivate(process_addr, buf, size, error);
+  }
+
+  addr_t addr = process_addr.GetValue();
   if (ABISP abi_sp = GetABI())
     addr = abi_sp->FixAnyAddress(addr);
 
@@ -2722,8 +2759,9 @@ size_t Process::WriteMemory(addr_t addr, const void *buf, size_t size,
   return bytes_written;
 }
 
-size_t Process::WriteScalarToMemory(addr_t addr, const Scalar &scalar,
-                                    size_t byte_size, Status &error) {
+size_t Process::WriteScalarToMemory(const ProcessAddress &addr,
+                                    const Scalar &scalar, size_t byte_size,
+                                    Status &error) {
   if (byte_size == UINT32_MAX)
     byte_size = scalar.GetByteSize();
   if (byte_size > 0) {
@@ -2740,9 +2778,9 @@ size_t Process::WriteScalarToMemory(addr_t addr, const Scalar &scalar,
   return 0;
 }
 
-size_t Process::ReadScalarIntegerFromMemory(addr_t addr, uint32_t byte_size,
-                                            bool is_signed, Scalar &scalar,
-                                            Status &error) {
+size_t Process::ReadScalarIntegerFromMemory(const ProcessAddress &addr,
+                                            uint32_t byte_size, bool is_signed,
+                                            Scalar &scalar, Status &error) {
   uint64_t uval = 0;
   if (byte_size == 0) {
     error = Status::FromErrorString("byte size is zero");

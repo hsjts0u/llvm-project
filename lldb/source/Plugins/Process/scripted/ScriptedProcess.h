@@ -70,8 +70,8 @@ public:
   size_t DoReadMemory(const ProcessAddress &addr, void *buf, size_t size,
                       Status &error) override;
 
-  size_t DoWriteMemory(lldb::addr_t vm_addr, const void *buf, size_t size,
-                       Status &error) override;
+  size_t DoWriteMemory(const ProcessAddress &process_addr, const void *buf,
+                       size_t size, Status &error) override;
 
   Status EnableBreakpointSite(BreakpointSite *bp_site) override;
 

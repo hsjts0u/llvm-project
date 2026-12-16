@@ -3451,8 +3451,16 @@ Status ProcessGDBRemote::FlashDone() {
   return status;
 }
 
-size_t ProcessGDBRemote::DoWriteMemory(addr_t addr, const void *buf,
-                                       size_t size, Status &error) {
+size_t ProcessGDBRemote::DoWriteMemory(const ProcessAddress &process_addr,
+                                       const void *buf, size_t size,
+                                       Status &error) {
+  const addr_t addr = process_addr.GetValue();
+  llvm::Expected<std::string> suffix = GetAddressSpaceSuffix(process_addr);
+  if (!suffix) {
+    error = Status::FromError(suffix.takeError());
+    return 0;
+  }
+
   GetMaxMemorySize();
   // M and m packets take 2 bytes for 1 byte of memory
   size_t max_memory_size = m_max_memory_size / 2;
@@ -3465,10 +3473,13 @@ size_t ProcessGDBRemote::DoWriteMemory(addr_t addr, const void *buf,
 
   StreamGDBRemote packet;
 
+  // The memory regions describe the default address space.
   MemoryRegionInfo region;
-  Status region_status = GetMemoryRegionInfo(addr, region);
-
-  bool is_flash = region_status.Success() && region.GetFlash() == eLazyBoolYes;
+  bool is_flash = false;
+  if (process_addr.IsInDefaultAddressSpace()) {
+    Status region_status = GetMemoryRegionInfo(addr, region);
+    is_flash = region_status.Success() && region.GetFlash() == eLazyBoolYes;
+  }
 
   if (is_flash) {
     if (!m_allow_flash_writes) {
@@ -3485,7 +3496,8 @@ size_t ProcessGDBRemote::DoWriteMemory(addr_t addr, const void *buf,
     packet.Printf("vFlashWrite:%" PRIx64 ":", addr);
     packet.PutEscapedBytes(buf, size);
   } else {
-    packet.Printf("M%" PRIx64 ",%" PRIx64 ":", addr, (uint64_t)size);
+    packet.Printf("M%" PRIx64 ",%" PRIx64 "%s:", addr, (uint64_t)size,
+                  suffix->c_str());
     packet.PutBytesAsRawHex8(buf, size, endian::InlHostByteOrder(),
                              endian::InlHostByteOrder());
   }

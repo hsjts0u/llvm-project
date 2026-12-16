@@ -928,6 +928,14 @@ read packet: $<binary encoding of the 4 bytes at 0x1000 in address space 0x1a of
 Packets that currently accept the suffix:
 
 * `m` / `x`: read memory from a specific address space.
+* `M`: write memory to a specific address space. The suffix follows the length
+  field, before the `:` that starts the data.
+
+```
+send packet: $M1000,4;address_space:1a;:aabbccdd
+read packet: $OK
+```
+
 * `z` / `Z`: remove or insert a breakpoint at an address of a specific address
   space. The suffix follows the kind field.
 
@@ -942,9 +950,9 @@ conditions, each of which starts with `X`, and the commands, which start with
 the fields of this suffix start with `address_space:` and `thread:`.
 
 Because the suffix is an optional key-value pair on the existing packets, the
-same mechanism can be extended to other address-bearing packets (memory writes
-`M` / `X`, etc.) as the need arises, without introducing new packets or
-bifurcating the address-space-aware and unaware code paths.
+same mechanism can be extended to other address-bearing packets (binary memory
+writes `X`, watchpoints, etc.) as the need arises, without introducing new
+packets or bifurcating the address-space-aware and unaware code paths.
 
 A `z` / `Z` request of the `jMultiBreakpoint` packet takes the same suffix:
 

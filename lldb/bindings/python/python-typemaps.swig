@@ -342,6 +342,15 @@ AND call SWIG_fail at the same time, because it will result in a double free.
                    (const void *data, size_t data_len),
                    (const void *buf, uint64_t size) "typing.Union[str, bytes, bytearray]"
 
+// typecheck so overloaded methods taking these bytes (e.g.
+// SBProcess::WriteMemory) can participate in overload resolution.
+%typemap(typecheck, precedence=SWIG_TYPECHECK_STRING) (const void *buf, size_t size) {
+  $1 = (PythonString::Check($input) || PythonByteArray::Check($input) ||
+        PythonBytes::Check($input))
+           ? 1
+           : 0;
+}
+
 // typemap for an incoming buffer
 // See also SBProcess::ReadMemory.
 %typemap(in) (void *buf, size_t size) {
