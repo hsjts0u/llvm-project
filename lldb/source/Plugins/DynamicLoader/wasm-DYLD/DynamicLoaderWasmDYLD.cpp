@@ -71,13 +71,17 @@ ThreadPlanSP DynamicLoaderWasmDYLD::GetStepThroughTrampolinePlan(Thread &thread,
 
 lldb::ModuleSP DynamicLoaderWasmDYLD::LoadModuleAtAddress(
     const lldb_private::FileSpec &file, lldb::addr_t link_map_addr,
-    lldb::addr_t base_addr, bool base_addr_is_offset) {
+    const ProcessAddress &base_addr, bool base_addr_is_offset) {
   if (ModuleSP module_sp = DynamicLoader::LoadModuleAtAddress(
           file, link_map_addr, base_addr, base_addr_is_offset))
     return module_sp;
 
+  // A module can only be read from the default address space.
+  if (!base_addr.IsInDefaultAddressSpace())
+    return nullptr;
+
   llvm::Expected<ModuleSP> module_sp_or_err =
-      m_process->ReadModuleFromMemory(file, base_addr);
+      m_process->ReadModuleFromMemory(file, base_addr.GetValue());
   if (auto err = module_sp_or_err.takeError()) {
     LLDB_LOG_ERROR(GetLog(LLDBLog::DynamicLoader), std::move(err),
                    "Failed to read module from memory: {0}");

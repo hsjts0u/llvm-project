@@ -1527,7 +1527,7 @@ bool Module::SetArchitecture(const ArchSpec &new_arch) {
   return m_arch.IsCompatibleMatch(new_arch);
 }
 
-bool Module::SetLoadAddress(Target &target, lldb::addr_t value,
+bool Module::SetLoadAddress(Target &target, const ProcessAddress &value,
                             bool value_is_offset, bool &changed) {
   // Acquire the module mutex so that any re-entrant calls in
   // ObjectFile::SetLoadAddress already own the recurisve mutex before
@@ -1535,6 +1535,16 @@ bool Module::SetLoadAddress(Target &target, lldb::addr_t value,
   std::lock_guard<std::recursive_mutex> guard(m_mutex);
   ObjectFile *object_file = GetObjectFile();
   if (object_file != nullptr) {
+    // Do not load the module in the default address space instead.
+    if (!value.IsInDefaultAddressSpace() &&
+        !object_file->SupportsLoadAddressSpaces()) {
+      LLDB_LOG(GetLog(LLDBLog::Modules),
+               "{0} cannot load '{1}' at {2:x} in address space {3}",
+               object_file->GetPluginName(), GetFileSpec().GetPath(),
+               value.GetValue(), value.GetAddressSpace());
+      changed = false;
+      return false;
+    }
     changed = object_file->SetLoadAddress(target, value, value_is_offset);
     return true;
   } else {

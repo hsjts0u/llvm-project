@@ -196,8 +196,8 @@ public:
   /// \return
   ///     /b True if any sections were successfully loaded in \a target,
   ///     /b false otherwise.
-  bool SetLoadAddress(Target &target, lldb::addr_t value, bool value_is_offset,
-                      bool &changed);
+  bool SetLoadAddress(Target &target, const ProcessAddress &value,
+                      bool value_is_offset, bool &changed);
 
   /// \copydoc SymbolContextScope::CalculateSymbolContext(SymbolContext*)
   ///

@@ -173,8 +173,10 @@ TargetSP ObjectFileJIT::GetTargetSP() {
   return nullptr;
 }
 
-bool ObjectFileJIT::SetLoadAddress(Target &target, lldb::addr_t value,
+bool ObjectFileJIT::SetLoadAddress(Target &target,
+                                   const ProcessAddress &process_value,
                                    bool value_is_offset) {
+  lldb::addr_t value = process_value.GetValue();
   size_t num_loaded_sections = 0;
   SectionList *section_list = GetSectionList();
   if (section_list) {

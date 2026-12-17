@@ -961,6 +961,25 @@ send packet: $jMultiBreakpoint:{"breakpoint_requests":["Z0,1000,4;address_space:
 read packet: ${"results":["OK","OK"]}
 ```
 
+### The `address_space` attribute of the library list
+
+A `<section>` of a library in the `qXfer:libraries:read` document can name the
+address space that its `address` is in with an `address_space` attribute, the
+address space id in base 10 or with a `0x` prefix. The client then loads the
+library in that address space. Without the attribute, the address is in the
+default address space.
+
+```
+<library-list>
+  <library name="/path/to/kernel.elf">
+    <section address="0x1000" address_space="26"/>
+  </library>
+</library-list>
+```
+
+The client reads `jAddressSpacesInfo` again when it reads the library list,
+because a new library can come with a new address space.
+
 **Priority To Implement:** Required for targets that expose more than one
 address space, not needed for targets that have a single address space.
 

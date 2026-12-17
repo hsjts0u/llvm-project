@@ -55,10 +55,11 @@ public:
   // PluginInterface protocol
   llvm::StringRef GetPluginName() override { return GetPluginNameStatic(); }
 
-  lldb::ModuleSP LoadModuleAtAddress(const lldb_private::FileSpec &file,
-                                     lldb::addr_t link_map_addr,
-                                     lldb::addr_t base_addr,
-                                     bool base_addr_is_offset) override;
+  lldb::ModuleSP
+  LoadModuleAtAddress(const lldb_private::FileSpec &file,
+                      lldb::addr_t link_map_addr,
+                      const lldb_private::ProcessAddress &base_addr,
+                      bool base_addr_is_offset) override;
 
   void CalculateDynamicSaveCoreRanges(
       lldb_private::Process &process,
@@ -122,7 +123,7 @@ protected:
   ///
   /// \param base_addr The virtual base address \p module is loaded at.
   void UpdateLoadedSections(lldb::ModuleSP module, lldb::addr_t link_map_addr,
-                            lldb::addr_t base_addr,
+                            const lldb_private::ProcessAddress &base_addr,
                             bool base_addr_is_offset) override;
 
   /// Removes the loaded sections from the target in \p module.

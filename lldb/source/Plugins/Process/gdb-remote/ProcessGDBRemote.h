@@ -288,6 +288,10 @@ protected:
   llvm::Expected<std::string>
   GetAddressSpaceSuffix(const ProcessAddress &process_addr);
 
+  /// Read the address spaces of the process from the server. Keeps the ones
+  /// that the process has if the server fails to list them.
+  void UpdateAddressSpaces();
+
   bool SupportsMemoryTagging() override;
 
   /// Broadcaster event bits definitions.
@@ -509,7 +513,7 @@ protected:
 
   lldb::ModuleSP LoadModuleAtAddress(const FileSpec &file,
                                      lldb::addr_t link_map,
-                                     lldb::addr_t base_addr,
+                                     const ProcessAddress &base_addr,
                                      bool value_is_offset);
 
   Status UpdateAutomaticSignalFiltering() override;

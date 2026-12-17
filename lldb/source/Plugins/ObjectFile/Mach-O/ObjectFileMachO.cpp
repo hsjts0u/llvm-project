@@ -5191,8 +5191,10 @@ lldb::addr_t ObjectFileMachO::CalculateSectionLoadAddressForMemoryImage(
   return LLDB_INVALID_ADDRESS;
 }
 
-bool ObjectFileMachO::SetLoadAddress(Target &target, lldb::addr_t value,
+bool ObjectFileMachO::SetLoadAddress(Target &target,
+                                     const ProcessAddress &process_value,
                                      bool value_is_offset) {
+  lldb::addr_t value = process_value.GetValue();
   Log *log(GetLog(LLDBLog::DynamicLoader));
   ModuleSP module_sp = GetModule();
   if (!module_sp)

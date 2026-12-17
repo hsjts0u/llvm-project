@@ -99,8 +99,11 @@ public:
   // ObjectFile Protocol.
   bool ParseHeader() override;
 
-  bool SetLoadAddress(lldb_private::Target &target, lldb::addr_t value,
+  bool SetLoadAddress(lldb_private::Target &target,
+                      const lldb_private::ProcessAddress &value,
                       bool value_is_offset) override;
+
+  bool SupportsLoadAddressSpaces() const override { return true; }
 
   lldb::ByteOrder GetByteOrder() const override;
 

@@ -1025,7 +1025,7 @@ Status ProcessGDBRemote::ConnectToDebugserver(llvm::StringRef connect_url) {
   m_gdb_comm.EnableErrorStringInPacket();
 
   // Empty unless the server advertised "address-spaces+" in qSupported.
-  m_address_spaces = m_gdb_comm.GetAddressSpaces();
+  UpdateAddressSpaces();
 
   // First dispatch any commands from the platform:
   auto handle_cmds = [&] (const Args &args) ->  void {
@@ -3650,6 +3650,16 @@ size_t ProcessGDBRemote::PutSTDIN(const char *src, size_t src_len,
     m_gdb_comm.SendStdinNotification(src, src_len, GetInterruptTimeout());
   }
   return 0;
+}
+
+void ProcessGDBRemote::UpdateAddressSpaces() {
+  llvm::Expected<std::vector<AddressSpaceInfo>> address_spaces =
+      m_gdb_comm.GetAddressSpaces();
+  if (address_spaces)
+    m_address_spaces = std::move(*address_spaces);
+  else
+    LLDB_LOG_ERROR(GetLog(GDBRLog::Process), address_spaces.takeError(),
+                   "keeping the address spaces of the process: {0}");
 }
 
 llvm::Expected<std::string>
@@ -6471,6 +6481,21 @@ llvm::Expected<LoadedModuleInfoList> ProcessGDBRemote::GetLoadedModuleList() {
           uint64_t address_value = LLDB_INVALID_ADDRESS;
           llvm::to_integer(address, address_value);
           module.set_base(address_value);
+          // The address is in the default address space unless the section
+          // names another one.
+          lldb::addr_space_t address_space = LLDB_DEFAULT_ADDRESS_SPACE_ID;
+          const std::string address_space_str =
+              section.GetAttributeValue("address_space");
+          if (!address_space_str.empty() &&
+              !llvm::to_integer(address_space_str, address_space)) {
+            // The library is not at this address of the default address
+            // space, so do not load it there.
+            LLDB_LOG(log,
+                     "skipping library '{0}' with invalid address_space '{1}'",
+                     name, address_space_str);
+            return true;
+          }
+          module.set_base_address_space(address_space);
           // These addresses are absolute values.
           module.set_base_is_offset(false);
 
@@ -6500,10 +6525,9 @@ llvm::Expected<LoadedModuleInfoList> ProcessGDBRemote::GetLoadedModuleList() {
   }
 }
 
-lldb::ModuleSP ProcessGDBRemote::LoadModuleAtAddress(const FileSpec &file,
-                                                     lldb::addr_t link_map,
-                                                     lldb::addr_t base_addr,
-                                                     bool value_is_offset) {
+lldb::ModuleSP ProcessGDBRemote::LoadModuleAtAddress(
+    const FileSpec &file, lldb::addr_t link_map,
+    const ProcessAddress &base_addr, bool value_is_offset) {
   DynamicLoader *loader = GetDynamicLoader();
   if (!loader)
     return nullptr;
@@ -6522,6 +6546,9 @@ llvm::Error ProcessGDBRemote::LoadModules() {
   llvm::Expected<LoadedModuleInfoList> module_list = GetLoadedModuleList();
   if (!module_list)
     return module_list.takeError();
+
+  // A library can be in an address space that the process did not have before.
+  UpdateAddressSpaces();
 
   // get a list of all the modules
   ModuleList new_modules;
@@ -6544,8 +6571,10 @@ llvm::Error ProcessGDBRemote::LoadModules() {
 
     FileSpec file(mod_name);
     FileSystem::Instance().Resolve(file);
-    lldb::ModuleSP module_sp =
-        LoadModuleAtAddress(file, link_map, mod_base, mod_base_is_offset);
+    lldb::ModuleSP module_sp = LoadModuleAtAddress(
+        file, link_map,
+        ProcessAddress(mod_base, modInfo.get_base_address_space()),
+        mod_base_is_offset);
 
     if (module_sp.get())
       new_modules.Append(module_sp);

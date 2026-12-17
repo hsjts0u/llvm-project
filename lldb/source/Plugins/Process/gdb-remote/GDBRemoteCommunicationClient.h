@@ -229,8 +229,10 @@ public:
 
   std::vector<lldb::addr_t> GetProcessStandaloneBinaries();
 
-  /// Empty if the server does not support "jAddressSpacesInfo".
-  std::vector<AddressSpaceInfo> GetAddressSpaces();
+  /// Get the address spaces of the process. Empty if the server does not
+  /// support "jAddressSpacesInfo". Fails if the server did not answer the
+  /// packet, or answered with something other than a list of address spaces.
+  llvm::Expected<std::vector<AddressSpaceInfo>> GetAddressSpaces();
 
   /// Whether the server advertised address-space support ("address-spaces+").
   bool GetAddressSpacesSupported() const { return m_supports_address_spaces; }
