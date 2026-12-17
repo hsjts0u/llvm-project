@@ -15,6 +15,7 @@
 #include "lldb/Interpreter/CommandOptionArgumentTable.h"
 #include "lldb/Interpreter/CommandReturnObject.h"
 #include "lldb/Interpreter/OptionArgParser.h"
+#include "lldb/Interpreter/OptionGroupAddressSpace.h"
 #include "lldb/Interpreter/OptionGroupFormat.h"
 #include "lldb/Interpreter/OptionGroupMemoryTag.h"
 #include "lldb/Interpreter/OptionGroupOutputFile.h"
@@ -35,6 +36,7 @@
 #include "lldb/Utility/Args.h"
 #include "lldb/Utility/DataBufferHeap.h"
 #include "lldb/Utility/StreamString.h"
+#include "lldb/ValueObject/ValueObjectConstResult.h"
 #include "lldb/ValueObject/ValueObjectMemory.h"
 #include "llvm/Support/MathExtras.h"
 #include <cinttypes>
@@ -46,6 +48,26 @@ using namespace lldb_private;
 
 #define LLDB_OPTIONS_memory_read
 #include "CommandOptions.inc"
+
+/// Read \a byte_size bytes at \a addr, which is in a non-default address
+/// space, as a value of type \a compiler_type with the name \a name.
+static llvm::Expected<ValueObjectSP>
+ReadValueObject(const ExecutionContext &exe_ctx, const ProcessAddress &addr,
+                size_t byte_size, llvm::StringRef name,
+                const CompilerType &compiler_type) {
+  Process &process = exe_ctx.GetProcessRef();
+  auto data_sp = std::make_shared<DataBufferHeap>(byte_size, '\0');
+  Status error;
+  if (process.ReadMemory(addr, data_sp->GetBytes(), byte_size, error) !=
+      byte_size)
+    return llvm::createStringError("failed to read memory from 0x%" PRIx64
+                                   " of address space %" PRIu64 ": %s",
+                                   addr.GetValue(), addr.GetAddressSpace(),
+                                   error.AsCString());
+  return ValueObjectConstResult::Create(
+      exe_ctx.GetBestExecutionContextScope(), compiler_type, name.str(),
+      data_sp, process.GetByteOrder(), process.GetAddressByteSize());
+}
 
 class OptionGroupReadMemory : public OptionGroup {
 public:
@@ -336,6 +358,8 @@ public:
     m_option_group.Append(&m_varobj_options, LLDB_OPT_SET_ALL, LLDB_OPT_SET_3);
     m_option_group.Append(&m_memory_tag_options, LLDB_OPT_SET_ALL,
                           LLDB_OPT_SET_ALL);
+    m_option_group.Append(&m_address_space_options, LLDB_OPT_SET_ALL,
+                          LLDB_OPT_SET_ALL);
     m_option_group.Finalize();
   }
 
@@ -356,7 +380,8 @@ protected:
 
     const size_t argc = command.GetArgumentCount();
 
-    if ((argc == 0 && m_next_addr == LLDB_INVALID_ADDRESS) || argc > 2) {
+    if ((argc == 0 && m_next_addr.GetValue() == LLDB_INVALID_ADDRESS) ||
+        argc > 2) {
       result.AppendErrorWithFormat("%s takes a start address expression with "
                                    "an optional end address expression",
                                    m_cmd_name.c_str());
@@ -548,7 +573,7 @@ protected:
     if (argc == 0) {
       // Use the last address and byte size and all options as they were if no
       // options have been set
-      addr = m_next_addr;
+      addr = m_next_addr.GetValue();
       total_byte_size = m_prev_byte_size;
       compiler_type = m_prev_compiler_type;
       if (!m_format_options.AnyOptionWasSet() &&
@@ -612,6 +637,29 @@ protected:
       item_count = total_byte_size / item_byte_size;
     }
 
+    // A read with no address goes on in the address space of the last one,
+    // unless the option names another one.
+    ProcessAddress process_addr = m_next_addr;
+    if (argc > 0 || m_address_space_options.AnyOptionWasSet()) {
+      llvm::Expected<ProcessAddress> addr_or_err =
+          m_address_space_options.GetProcessAddress(m_exe_ctx, addr);
+      if (!addr_or_err) {
+        result.AppendError(llvm::toString(addr_or_err.takeError()));
+        return;
+      }
+      process_addr = *addr_or_err;
+    }
+    // An Address names an address space only through a section, so the reads
+    // of the target, which take one, are for the default address space.
+    const bool is_default_space = process_addr.IsInDefaultAddressSpace();
+    // The memory tags of an address are the ones of the default address space.
+    if (!is_default_space &&
+        m_memory_tag_options.GetShowTags().GetCurrentValue()) {
+      result.AppendError(
+          "--show-tags is only supported in the default address space");
+      return;
+    }
+
     uint32_t max_unforced_size = target->GetMaximumMemReadSize();
 
     if (total_byte_size > max_unforced_size && !m_memory_options.m_force) {
@@ -642,8 +690,12 @@ protected:
       auto size = *size_or_err;
       bytes_read = size * m_format_options.GetCountValue().GetCurrentValue();
 
-      if (argc > 0)
-        addr = addr + (size * m_memory_options.m_offset.GetCurrentValue());
+      if (argc > 0) {
+        const uint64_t offset =
+            size * m_memory_options.m_offset.GetCurrentValue();
+        addr = addr + offset;
+        process_addr = process_addr + offset;
+      }
     } else if (m_format_options.GetFormatValue().GetCurrentValue() !=
                eFormatCString) {
       data_sp = std::make_shared<DataBufferHeap>(total_byte_size, '\0');
@@ -655,9 +707,14 @@ protected:
         return;
       }
 
-      Address address(addr);
-      bytes_read = target->ReadMemory(address, data_sp->GetBytes(),
-                                      data_sp->GetByteSize(), error, true);
+      if (is_default_space) {
+        Address address(addr);
+        bytes_read = target->ReadMemory(address, data_sp->GetBytes(),
+                                        data_sp->GetByteSize(), error, true);
+      } else {
+        bytes_read = m_exe_ctx.GetProcessRef().ReadMemory(
+            process_addr, data_sp->GetBytes(), data_sp->GetByteSize(), error);
+      }
       if (bytes_read == 0) {
         const char *error_cstr = error.AsCString();
         if (error_cstr && error_cstr[0]) {
@@ -702,8 +759,13 @@ protected:
         std::string buffer;
         buffer.resize(item_byte_size + 1, 0);
         Status error;
-        size_t read = target->ReadCStringFromMemory(
-            Address(data_addr), &buffer[0], item_byte_size + 1, error);
+        size_t read =
+            is_default_space
+                ? target->ReadCStringFromMemory(Address(data_addr), &buffer[0],
+                                                item_byte_size + 1, error)
+                : m_exe_ctx.GetProcessRef().ReadCStringFromMemory(
+                      process_addr + (data_addr - addr), &buffer[0],
+                      item_byte_size + 1, error);
         if (error.Fail()) {
           result.AppendErrorWithFormat(
               "failed to read memory from 0x%" PRIx64 ".", addr);
@@ -734,7 +796,7 @@ protected:
           std::make_shared<DataBufferHeap>(data_sp->GetBytes(), bytes_read + 1);
     }
 
-    m_next_addr = addr + bytes_read;
+    m_next_addr = process_addr + bytes_read;
     m_prev_byte_size = bytes_read;
     m_prev_format_options = m_format_options;
     m_prev_memory_options = m_memory_options;
@@ -797,11 +859,23 @@ protected:
     if (compiler_type.GetOpaqueQualType()) {
       for (uint32_t i = 0; i < item_count; ++i) {
         addr_t item_addr = addr + (i * item_byte_size);
-        Address address(item_addr);
         StreamString name_strm;
         name_strm.Printf("0x%" PRIx64, item_addr);
-        ValueObjectSP valobj_sp(ValueObjectMemory::Create(
-            exe_scope, name_strm.GetString().str(), address, compiler_type));
+        ValueObjectSP valobj_sp;
+        if (is_default_space) {
+          valobj_sp = ValueObjectMemory::Create(
+              exe_scope, name_strm.GetString().str(), Address(item_addr),
+              compiler_type);
+        } else {
+          llvm::Expected<ValueObjectSP> valobj_or_err = ReadValueObject(
+              m_exe_ctx, process_addr + (i * item_byte_size), item_byte_size,
+              name_strm.GetString(), compiler_type);
+          if (!valobj_or_err) {
+            result.AppendError(llvm::toString(valobj_or_err.takeError()));
+            return;
+          }
+          valobj_sp = *valobj_or_err;
+        }
         if (valobj_sp) {
           Format format = m_format_options.GetFormat();
           if (format != eFormatDefault)
@@ -856,7 +930,7 @@ protected:
         DumpDataExtractor(data, output_stream_p, 0, format, item_byte_size,
                           item_count, num_per_line, addr, 0, 0, exe_scope,
                           m_memory_tag_options.GetShowTags().GetCurrentValue());
-    m_next_addr = addr + bytes_dumped;
+    m_next_addr = process_addr + bytes_dumped;
     output_stream_p->EOL();
   }
 
@@ -866,7 +940,8 @@ protected:
   OptionGroupOutputFile m_outfile_options;
   OptionGroupValueObjectDisplay m_varobj_options;
   OptionGroupMemoryTag m_memory_tag_options;
-  lldb::addr_t m_next_addr = LLDB_INVALID_ADDRESS;
+  OptionGroupAddressSpace m_address_space_options;
+  ProcessAddress m_next_addr = LLDB_INVALID_ADDRESS;
   lldb::addr_t m_prev_byte_size = 0;
   OptionGroupFormat m_prev_format_options;
   OptionGroupReadMemory m_prev_memory_options;
@@ -1245,6 +1320,8 @@ public:
                           OptionGroupFormat::OPTION_GROUP_SIZE,
                           LLDB_OPT_SET_1 | LLDB_OPT_SET_2);
     m_option_group.Append(&m_memory_options, LLDB_OPT_SET_ALL, LLDB_OPT_SET_2);
+    m_option_group.Append(&m_address_space_options, LLDB_OPT_SET_ALL,
+                          LLDB_OPT_SET_ALL);
     m_option_group.Finalize();
   }
 
@@ -1295,6 +1372,14 @@ protected:
       return;
     }
 
+    llvm::Expected<ProcessAddress> addr_or_err =
+        m_address_space_options.GetProcessAddress(m_exe_ctx, addr);
+    if (!addr_or_err) {
+      result.AppendError(llvm::toString(addr_or_err.takeError()));
+      return;
+    }
+    ProcessAddress process_addr = *addr_or_err;
+
     if (m_memory_options.m_infile) {
       size_t length = SIZE_MAX;
       if (item_byte_size > 1)
@@ -1306,8 +1391,8 @@ protected:
         length = data_sp->GetByteSize();
         if (length > 0) {
           Status error;
-          size_t bytes_written =
-              process->WriteMemory(addr, data_sp->GetBytes(), length, error);
+          size_t bytes_written = process->WriteMemory(
+              process_addr, data_sp->GetBytes(), length, error);
 
           if (bytes_written == length) {
             // All bytes written
@@ -1440,8 +1525,10 @@ protected:
         if (m_format_options.GetFormat() == eFormatCString)
           ++len;
         Status error;
-        if (process->WriteMemory(addr, entry.c_str(), len, error) == len) {
+        if (process->WriteMemory(process_addr, entry.c_str(), len, error) ==
+            len) {
           addr += len;
+          process_addr = process_addr + len;
         } else {
           result.AppendErrorWithFormat("Memory write to 0x%" PRIx64
                                        " failed: %s",
@@ -1504,7 +1591,7 @@ protected:
       const char *buffer_data = buffer.GetString().data();
       const size_t buffer_size = buffer.GetString().size();
       const size_t write_size =
-          process->WriteMemory(addr, buffer_data, buffer_size, error);
+          process->WriteMemory(process_addr, buffer_data, buffer_size, error);
 
       if (write_size != buffer_size) {
         result.AppendErrorWithFormat("Memory write to 0x%" PRIx64 " failed: %s",
@@ -1518,6 +1605,7 @@ protected:
   OptionGroupOptions m_option_group;
   OptionGroupFormat m_format_options;
   OptionGroupWriteMemory m_memory_options;
+  OptionGroupAddressSpace m_address_space_options;
 };
 
 // Get malloc/free history of a memory address.
