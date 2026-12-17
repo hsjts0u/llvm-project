@@ -21,13 +21,14 @@
 #include "lldb/Utility/Log.h"
 #include "lldb/Utility/Stream.h"
 #include "lldb/ValueObject/ValueObject.h"
+#include "lldb/ValueObject/ValueObjectConstResult.h"
 #include "lldb/ValueObject/ValueObjectMemory.h"
 
 using namespace lldb;
 using namespace lldb_private;
 
-Watchpoint::Watchpoint(Target &target, lldb::addr_t addr, uint32_t size,
-                       const CompilerType *type, bool hardware)
+Watchpoint::Watchpoint(Target &target, const ProcessAddress &addr,
+                       uint32_t size, const CompilerType *type, bool hardware)
     : StoppointSite(0, addr, size, hardware), m_target(target),
       m_enabled(false), m_is_hardware(hardware), m_is_watch_variable(false),
       m_is_ephemeral(false), m_disabled_count(0), m_watch_read(0),
@@ -203,9 +204,7 @@ bool Watchpoint::IsWatchVariable() const { return m_is_watch_variable; }
 void Watchpoint::SetWatchVariable(bool val) { m_is_watch_variable = val; }
 
 bool Watchpoint::CaptureWatchedValue(const ExecutionContext &exe_ctx) {
-  const char *g_watch_name = "$__lldb__watch_value";
   m_old_value_sp = m_new_value_sp;
-  Address watch_address(GetLoadAddress());
   if (!m_type.IsValid()) {
     // Don't know how to report new & old values, since we couldn't make a
     // scalar type for this watchpoint. This works around an assert in
@@ -214,11 +213,37 @@ bool Watchpoint::CaptureWatchedValue(const ExecutionContext &exe_ctx) {
     // we can go grab the value raw and print it as unsigned.
     return false;
   }
-  m_new_value_sp =
-      ValueObjectMemory::Create(exe_ctx.GetBestExecutionContextScope(),
-                                g_watch_name, watch_address, m_type);
-  m_new_value_sp = m_new_value_sp->CreateConstantValue(g_watch_name);
+  m_new_value_sp = ReadWatchedValue(exe_ctx);
   return (m_new_value_sp && m_new_value_sp->GetError().Success());
+}
+
+ValueObjectSP Watchpoint::ReadWatchedValue(const ExecutionContext &exe_ctx) {
+  const char *g_watch_name = "$__lldb__watch_value";
+  ExecutionContextScope *exe_scope = exe_ctx.GetBestExecutionContextScope();
+  const ProcessAddress &watch_address = GetProcessAddress();
+  if (watch_address.IsInDefaultAddressSpace()) {
+    ValueObjectSP valobj_sp = ValueObjectMemory::Create(
+        exe_scope, g_watch_name, Address(watch_address.GetValue()), m_type);
+    return valobj_sp->CreateConstantValue(g_watch_name);
+  }
+
+  // The value has the size of its type, which can differ from the watched
+  // size.
+  ProcessSP process_sp = m_target.GetProcessSP();
+  if (!process_sp)
+    return ValueObjectConstResult::Create(
+        exe_scope, Status::FromErrorString("process is not alive"));
+  const uint64_t byte_size =
+      llvm::expectedToOptional(m_type.GetByteSize(exe_scope))
+          .value_or(m_byte_size);
+  llvm::Expected<ValueObjectSP> valobj_or_err =
+      ValueObjectConstResult::CreateFromProcessMemory(exe_scope, *process_sp,
+                                                      watch_address, byte_size,
+                                                      m_type, g_watch_name);
+  if (!valobj_or_err)
+    return ValueObjectConstResult::Create(
+        exe_scope, Status::FromError(valobj_or_err.takeError()));
+  return *valobj_or_err;
 }
 
 bool Watchpoint::WatchedValueReportable(const ExecutionContext &exe_ctx) {
@@ -227,12 +252,7 @@ bool Watchpoint::WatchedValueReportable(const ExecutionContext &exe_ctx) {
   if (!m_type.IsValid())
     return true;
 
-  const char *g_watch_name = "$__lldb__watch_value";
-  Address watch_address(GetLoadAddress());
-  ValueObjectSP newest_valueobj_sp =
-      ValueObjectMemory::Create(exe_ctx.GetBestExecutionContextScope(),
-                                g_watch_name, watch_address, m_type);
-  newest_valueobj_sp = newest_valueobj_sp->CreateConstantValue(g_watch_name);
+  ValueObjectSP newest_valueobj_sp = ReadWatchedValue(exe_ctx);
   Status error;
 
   DataExtractor new_data;
@@ -354,9 +374,11 @@ void Watchpoint::DumpWithLevel(Stream *s,
   assert(description_level >= lldb::eDescriptionLevelBrief &&
          description_level <= lldb::eDescriptionLevelVerbose);
 
-  s->Printf("Watchpoint %u: addr = 0x%8.8" PRIx64
-            ", size = %u, state = %s, type = %s%s%s",
-            GetID(), GetLoadAddress(), m_byte_size,
+  s->Printf("Watchpoint %u: addr = 0x%8.8" PRIx64, GetID(), GetLoadAddress());
+  if (!GetProcessAddress().IsInDefaultAddressSpace())
+    s->Printf(", address space = %" PRIu64,
+              GetProcessAddress().GetAddressSpace());
+  s->Printf(", size = %u, state = %s, type = %s%s%s", m_byte_size,
             IsEnabled() ? "enabled" : "disabled", m_watch_read ? "r" : "",
             m_watch_write ? "w" : "", m_watch_modify ? "m" : "");
 

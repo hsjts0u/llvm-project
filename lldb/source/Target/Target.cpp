@@ -1079,9 +1079,10 @@ static bool CheckIfWatchpointsSupported(Target *target, Status &error) {
 
 // See also Watchpoint::SetWatchpointType(uint32_t type) and the
 // OptionGroupWatchpoint::WatchType enum type.
-WatchpointSP Target::CreateWatchpoint(lldb::addr_t addr, size_t size,
-                                      const CompilerType *type, uint32_t kind,
-                                      Status &error) {
+WatchpointSP Target::CreateWatchpoint(const ProcessAddress &process_addr,
+                                      size_t size, const CompilerType *type,
+                                      uint32_t kind, Status &error) {
+  lldb::addr_t addr = process_addr.GetValue();
   Log *log = GetLog(LLDBLog::Watchpoints);
   LLDB_LOGF(log,
             "Target::%s (addr = 0x%8.8" PRIx64 " size = %" PRIu64
@@ -1112,6 +1113,16 @@ WatchpointSP Target::CreateWatchpoint(lldb::addr_t addr, size_t size,
   if (!CheckIfWatchpointsSupported(this, error))
     return wp_sp;
 
+  const bool is_default_space = process_addr.IsInDefaultAddressSpace();
+  if (!is_default_space) {
+    llvm::Expected<AddressSpaceInfo> info =
+        m_process_sp->GetAddressSpaceInfo(process_addr.GetAddressSpace());
+    if (!info) {
+      error = Status::FromError(info.takeError());
+      return wp_sp;
+    }
+  }
+
   // Currently we only support one watchpoint per address, with total number of
   // watchpoints limited by the hardware which the inferior is running on.
 
@@ -1119,9 +1130,13 @@ WatchpointSP Target::CreateWatchpoint(lldb::addr_t addr, size_t size,
   const bool notify = false; // Don't notify about all the state changes we do
                              // on creating the watchpoint.
 
-  // Mask off ignored bits from watchpoint address.
-  if (ABISP abi = m_process_sp->GetABI())
-    addr = abi->FixDataAddress(addr);
+  // Mask off ignored bits from watchpoint address. The address masks only
+  // describe the default address space.
+  if (is_default_space)
+    if (ABISP abi = m_process_sp->GetABI())
+      addr = abi->FixDataAddress(addr);
+  const ProcessAddress watch_addr =
+      process_addr + (addr - process_addr.GetValue());
 
   // LWP_TODO this sequence is looking for an existing watchpoint
   // at the exact same user-specified address, disables the new one
@@ -1137,7 +1152,7 @@ WatchpointSP Target::CreateWatchpoint(lldb::addr_t addr, size_t size,
 
   std::unique_lock<std::recursive_mutex> lock;
   this->GetWatchpointList().GetListMutex(lock);
-  WatchpointSP matched_sp = m_watchpoint_list.FindByAddress(addr);
+  WatchpointSP matched_sp = m_watchpoint_list.FindByAddress(watch_addr);
   if (matched_sp) {
     size_t old_size = matched_sp->GetByteSize();
     uint32_t old_type =
@@ -1156,7 +1171,7 @@ WatchpointSP Target::CreateWatchpoint(lldb::addr_t addr, size_t size,
   }
 
   if (!wp_sp) {
-    wp_sp = std::make_shared<Watchpoint>(*this, addr, size, type);
+    wp_sp = std::make_shared<Watchpoint>(*this, watch_addr, size, type);
     wp_sp->SetWatchpointType(kind, notify);
     m_watchpoint_list.Add(wp_sp, true);
   }

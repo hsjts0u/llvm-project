@@ -22,7 +22,8 @@ class WatchpointResource
     : public std::enable_shared_from_this<WatchpointResource> {
 
 public:
-  WatchpointResource(lldb::addr_t addr, size_t size, bool read, bool write);
+  WatchpointResource(const ProcessAddress &addr, size_t size, bool read,
+                     bool write);
 
   ~WatchpointResource();
 
@@ -31,8 +32,8 @@ public:
 
   lldb::addr_t GetLoadAddress() const;
 
-  /// A watchpoint resource watches memory in the default address space.
-  ProcessAddress GetProcessAddress() const { return GetLoadAddress(); }
+  /// The address of the watched memory in its address space.
+  const ProcessAddress &GetProcessAddress() const { return m_addr; }
 
   size_t GetByteSize() const;
 
@@ -143,7 +144,7 @@ private:
 
   // Start address & size aligned & expanded to be a valid watchpoint
   // memory granule on this target.
-  lldb::addr_t m_addr;
+  ProcessAddress m_addr;
   size_t m_size;
 
   bool m_watch_read;

@@ -51,13 +51,19 @@ void WatchpointList::DumpWithLevel(
   s->IndentLess();
 }
 
-const WatchpointSP WatchpointList::FindByAddress(lldb::addr_t addr) const {
+const WatchpointSP
+WatchpointList::FindByAddress(const ProcessAddress &process_addr) const {
+  const lldb::addr_t addr = process_addr.GetValue();
   WatchpointSP wp_sp;
   std::lock_guard<std::recursive_mutex> guard(m_mutex);
   if (!m_watchpoints.empty()) {
     wp_collection::const_iterator pos, end = m_watchpoints.end();
     for (pos = m_watchpoints.begin(); pos != end; ++pos) {
-      lldb::addr_t wp_addr = (*pos)->GetLoadAddress();
+      const ProcessAddress &wp_process_addr = (*pos)->GetProcessAddress();
+      if (wp_process_addr.GetAddressSpace() != process_addr.GetAddressSpace() ||
+          wp_process_addr.GetThreadID() != process_addr.GetThreadID())
+        continue;
+      lldb::addr_t wp_addr = wp_process_addr.GetValue();
       uint32_t wp_bytesize = (*pos)->GetByteSize();
       if ((wp_addr <= addr) && ((wp_addr + wp_bytesize) > addr)) {
         wp_sp = *pos;
@@ -118,7 +124,7 @@ WatchpointSP WatchpointList::FindByID(lldb::watch_id_t watch_id) const {
   return wp_sp;
 }
 
-lldb::watch_id_t WatchpointList::FindIDByAddress(lldb::addr_t addr) {
+lldb::watch_id_t WatchpointList::FindIDByAddress(const ProcessAddress &addr) {
   WatchpointSP wp_sp = FindByAddress(addr);
   if (wp_sp) {
     return wp_sp->GetID();

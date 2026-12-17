@@ -22,8 +22,9 @@ using namespace lldb_private;
 
 std::vector<WatchpointResourceSP>
 WatchpointAlgorithms::AtomizeWatchpointRequest(
-    addr_t addr, size_t size, bool read, bool write,
+    const ProcessAddress &process_addr, size_t size, bool read, bool write,
     WatchpointHardwareFeature supported_features, ArchSpec &arch) {
+  const addr_t addr = process_addr.GetValue();
 
   std::vector<Region> entries;
 
@@ -52,8 +53,9 @@ WatchpointAlgorithms::AtomizeWatchpointRequest(
     LLDB_LOG_VERBOSE(
         log, "AtomizeWatchpointRequest creating resource {0:x} size {1}",
         ent.addr, ent.size);
-    WatchpointResourceSP wp_res_sp =
-        std::make_shared<WatchpointResource>(ent.addr, ent.size, read, write);
+    // A resource is in the address space of the request.
+    WatchpointResourceSP wp_res_sp = std::make_shared<WatchpointResource>(
+        process_addr - (addr - ent.addr), ent.size, read, write);
     resources.push_back(wp_res_sp);
   }
 

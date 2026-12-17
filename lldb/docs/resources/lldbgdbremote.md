@@ -936,11 +936,13 @@ send packet: $M1000,4;address_space:1a;:aabbccdd
 read packet: $OK
 ```
 
-* `z` / `Z`: remove or insert a breakpoint at an address of a specific address
-  space. The suffix follows the kind field.
+* `z` / `Z`: remove or insert a breakpoint or a watchpoint at an address of a
+  specific address space. The suffix follows the kind field.
 
 ```
 send packet: $Z0,1000,4;address_space:1a;
+read packet: $OK
+send packet: $Z2,2000,8;address_space:1a;thread:1a2b;
 read packet: $OK
 ```
 
@@ -951,8 +953,22 @@ the fields of this suffix start with `address_space:` and `thread:`.
 
 Because the suffix is an optional key-value pair on the existing packets, the
 same mechanism can be extended to other address-bearing packets (binary memory
-writes `X`, watchpoints, etc.) as the need arises, without introducing new
-packets or bifurcating the address-space-aware and unaware code paths.
+writes `X`, etc.) as the need arises, without introducing new packets or
+bifurcating the address-space-aware and unaware code paths.
+
+A stop reply of a thread that hit a watchpoint in another address space than
+the default one has the `watch_address_space:<hex-id>;` key. It is the address
+space of the address of the `watch`, `rwatch` or `awatch` key, or of the
+addresses in the `description` of a `reason:watchpoint`. A thread specific
+address space is the one of the thread that stopped. Without the key, the
+address is in the default address space.
+
+```
+read packet: $T05thread:1a2b;watch:2000;watch_address_space:1a;
+```
+
+The `jThreadsInfo` packet has the address space as the `watch_address_space`
+integer of the thread.
 
 A `z` / `Z` request of the `jMultiBreakpoint` packet takes the same suffix:
 

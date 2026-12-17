@@ -57,7 +57,7 @@ public:
   ///     target can watch at once; if all resources cannot be set, the
   ///     watchpoint cannot be set.
   static std::vector<lldb::WatchpointResourceSP> AtomizeWatchpointRequest(
-      lldb::addr_t addr, size_t size, bool read, bool write,
+      const ProcessAddress &addr, size_t size, bool read, bool write,
       WatchpointHardwareFeature supported_features, ArchSpec &arch);
 
 protected:

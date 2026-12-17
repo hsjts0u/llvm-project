@@ -1965,7 +1965,8 @@ ThreadSP ProcessGDBRemote::SetThreadStopInfo(
     LazyBool associated_with_dispatch_queue, addr_t dispatch_queue_t,
     std::string &queue_name, QueueKind queue_kind, uint64_t queue_serial,
     std::vector<lldb::addr_t> &added_binaries,
-    StructuredData::ObjectSP &detailed_binaries_info, ThreadSP thread_sp) {
+    StructuredData::ObjectSP &detailed_binaries_info,
+    lldb::addr_space_t watch_address_space, ThreadSP thread_sp) {
 
   if (tid == LLDB_INVALID_THREAD_ID)
     return nullptr;
@@ -2131,8 +2132,8 @@ ThreadSP ProcessGDBRemote::SetThreadStopInfo(
           bool silently_continue = false;
           WatchpointResourceSP wp_resource_sp;
           if (wp_hit_addr != LLDB_INVALID_ADDRESS) {
-            wp_resource_sp =
-                m_watchpoint_resource_list.FindByAddress(wp_hit_addr);
+            wp_resource_sp = FindWatchpointResourceOfStop(
+                wp_hit_addr, watch_address_space, tid);
             // On MIPS, \a wp_hit_addr outside the range of a watched
             // region means we should silently continue, it is a false hit.
             ArchSpec::Core core = GetTarget().GetArchitecture().GetCore();
@@ -2141,7 +2142,8 @@ ThreadSP ProcessGDBRemote::SetThreadStopInfo(
               silently_continue = true;
           }
           if (!wp_resource_sp && wp_addr != LLDB_INVALID_ADDRESS)
-            wp_resource_sp = m_watchpoint_resource_list.FindByAddress(wp_addr);
+            wp_resource_sp =
+                FindWatchpointResourceOfStop(wp_addr, watch_address_space, tid);
           if (!wp_resource_sp) {
             Log *log(GetLog(GDBRLog::Watchpoints));
             LLDB_LOGF(log, "failed to find watchpoint");
@@ -2333,6 +2335,8 @@ ProcessGDBRemote::SetThreadStopInfo(StructuredData::Dictionary *thread_dict,
   static constexpr llvm::StringLiteral g_key_added_binaries("added-binaries");
   static constexpr llvm::StringLiteral g_key_detailed_binaries_info(
       "detailed-binaries-info");
+  static constexpr llvm::StringLiteral g_key_watch_address_space(
+      "watch_address_space");
 
   // Stop with signal and thread info
   lldb::tid_t tid = LLDB_INVALID_THREAD_ID;
@@ -2352,6 +2356,7 @@ ProcessGDBRemote::SetThreadStopInfo(StructuredData::Dictionary *thread_dict,
   uint64_t queue_serial_number = 0;
   std::vector<addr_t> added_binaries;
   StructuredData::ObjectSP detailed_binaries_info;
+  lldb::addr_space_t watch_address_space = LLDB_DEFAULT_ADDRESS_SPACE_ID;
   // Iterate through all of the thread dictionary key/value pairs from the
   // structured data dictionary
 
@@ -2361,12 +2366,16 @@ ProcessGDBRemote::SetThreadStopInfo(StructuredData::Dictionary *thread_dict,
                         &thread_dispatch_qaddr, &queue_vars_valid,
                         &associated_with_dispatch_queue, &dispatch_queue_t,
                         &queue_name, &queue_kind, &queue_serial_number,
-                        &added_binaries, &detailed_binaries_info](
+                        &added_binaries, &detailed_binaries_info,
+                        &watch_address_space](
                            llvm::StringRef key,
                            StructuredData::Object *object) -> bool {
     if (key == g_key_tid) {
       // thread in big endian hex
       tid = object->GetUnsignedIntegerValue(LLDB_INVALID_THREAD_ID);
+    } else if (key == g_key_watch_address_space) {
+      watch_address_space =
+          object->GetUnsignedIntegerValue(LLDB_DEFAULT_ADDRESS_SPACE_ID);
     } else if (key == g_key_metype) {
       // exception type in big endian hex
       exc_type = object->GetUnsignedIntegerValue(0);
@@ -2496,7 +2505,7 @@ ProcessGDBRemote::SetThreadStopInfo(StructuredData::Dictionary *thread_dict,
       exc_type, exc_data, thread_dispatch_qaddr, queue_vars_valid,
       associated_with_dispatch_queue, dispatch_queue_t, queue_name, queue_kind,
       queue_serial_number, added_binaries, detailed_binaries_info,
-      std::move(thread_sp));
+      watch_address_space, std::move(thread_sp));
 }
 
 // Expedited memory. GDB servers can choose to send back expedited memory that
@@ -2570,6 +2579,7 @@ StateType ProcessGDBRemote::SetThreadStopInfo(StringExtractor &stop_packet) {
     std::string description;
     std::vector<addr_t> added_binaries;
     StructuredData::ObjectSP detailed_binaries_info;
+    lldb::addr_space_t watch_address_space = LLDB_DEFAULT_ADDRESS_SPACE_ID;
     uint32_t exc_type = 0;
     std::vector<addr_t> exc_data;
     addr_t thread_dispatch_qaddr = LLDB_INVALID_ADDRESS;
@@ -2674,6 +2684,10 @@ StateType ProcessGDBRemote::SetThreadStopInfo(StringExtractor &stop_packet) {
         StreamString ostr;
         ostr.Printf("%" PRIu64, wp_addr);
         description = std::string(ostr.GetString());
+      } else if (key.compare("watch_address_space") == 0) {
+        // The address space of the address of a watchpoint stop.
+        if (value.getAsInteger(BASE_16, watch_address_space))
+          watch_address_space = LLDB_DEFAULT_ADDRESS_SPACE_ID;
       } else if (key.compare("swbreak") == 0 || key.compare("hwbreak") == 0) {
         reason = "breakpoint";
       } else if (key.compare("replaylog") == 0) {
@@ -2770,8 +2784,8 @@ StateType ProcessGDBRemote::SetThreadStopInfo(StringExtractor &stop_packet) {
         tid, expedited_register_map, signo, thread_name, reason, description,
         exc_type, exc_data, thread_dispatch_qaddr, queue_vars_valid,
         associated_with_dispatch_queue, dispatch_queue_t, queue_name,
-        queue_kind, queue_serial_number, added_binaries,
-        detailed_binaries_info);
+        queue_kind, queue_serial_number, added_binaries, detailed_binaries_info,
+        watch_address_space);
 
     return eStateStopped;
   } break;
@@ -3860,6 +3874,34 @@ GetGDBStoppointType(const WatchpointResourceSP &wp_res_sp) {
     return eWatchpointWrite;
 }
 
+WatchpointResourceSP ProcessGDBRemote::FindWatchpointResourceOfStop(
+    lldb::addr_t addr, lldb::addr_space_t address_space, lldb::tid_t tid) {
+  WatchpointResourceSP wp_res_sp = m_watchpoint_resource_list.FindByAddress(
+      ProcessAddress(addr, address_space));
+  if (!wp_res_sp)
+    return nullptr;
+  std::optional<lldb::tid_t> wp_tid =
+      wp_res_sp->GetProcessAddress().GetThreadID();
+  if (wp_tid && *wp_tid != tid)
+    return nullptr;
+  return wp_res_sp;
+}
+
+llvm::Error ProcessGDBRemote::SendWatchpointResourcePacket(
+    const WatchpointResourceSP &wp_res_sp, bool insert) {
+  llvm::Expected<std::string> suffix =
+      GetAddressSpaceSuffix(wp_res_sp->GetProcessAddress());
+  if (!suffix)
+    return suffix.takeError();
+  if (m_gdb_comm.SendGDBStoppointTypePacket(
+          GetGDBStoppointType(wp_res_sp), insert, wp_res_sp->GetLoadAddress(),
+          wp_res_sp->GetByteSize(), GetInterruptTimeout(), *suffix) != 0)
+    return llvm::createStringError(
+        insert ? "Setting one of the watchpoint resources failed"
+               : "Failure disabling one of the watchpoint locations");
+  return llvm::Error::success();
+}
+
 Status ProcessGDBRemote::EnableWatchpoint(WatchpointSP wp_sp, bool notify) {
   Status error;
   if (!wp_sp) {
@@ -3867,7 +3909,8 @@ Status ProcessGDBRemote::EnableWatchpoint(WatchpointSP wp_sp, bool notify) {
     return error;
   }
   user_id_t watchID = wp_sp->GetID();
-  addr_t addr = wp_sp->GetLoadAddress();
+  const ProcessAddress &process_addr = wp_sp->GetProcessAddress();
+  addr_t addr = process_addr.GetValue();
   Log *log(GetLog(GDBRLog::Watchpoints));
   LLDB_LOGF(log, "ProcessGDBRemote::EnableWatchpoint(watchID = %" PRIu64 ")",
             watchID);
@@ -3889,7 +3932,7 @@ Status ProcessGDBRemote::EnableWatchpoint(WatchpointSP wp_sp, bool notify) {
 
   std::vector<WatchpointResourceSP> resources =
       WatchpointAlgorithms::AtomizeWatchpointRequest(
-          addr, size, read, write, supported_features, target_arch);
+          process_addr, size, read, write, supported_features, target_arch);
 
   // LWP_TODO: Now that we know the WP Resources needed to implement this
   // Watchpoint, we need to look at currently allocated Resources in the
@@ -3914,22 +3957,33 @@ Status ProcessGDBRemote::EnableWatchpoint(WatchpointSP wp_sp, bool notify) {
   // for creating this Watchpoint and we should reset the shared Resource to
   // its original configuration because it is no longer shared.
 
-  bool set_all_resources = true;
+  // The resource list has one resource at an address of an address space, so
+  // it cannot hold the resources of two threads at the same address of a
+  // thread specific address space.
+  for (const auto &wp_res_sp : resources) {
+    const ProcessAddress &res_addr = wp_res_sp->GetProcessAddress();
+    WatchpointResourceSP existing_sp =
+        m_watchpoint_resource_list.FindByAddress(res_addr);
+    if (existing_sp && existing_sp->GetProcessAddress() != res_addr)
+      return Status::FromErrorStringWithFormatv(
+          "a watchpoint of another thread already watches address {0:x} of "
+          "this address space",
+          res_addr.GetValue());
+  }
+
   std::vector<WatchpointResourceSP> succesfully_set_resources;
   for (const auto &wp_res_sp : resources) {
-    addr_t addr = wp_res_sp->GetLoadAddress();
-    size_t size = wp_res_sp->GetByteSize();
-    GDBStoppointType type = GetGDBStoppointType(wp_res_sp);
-    if (!m_gdb_comm.SupportsGDBStoppointPacket(type) ||
-        m_gdb_comm.SendGDBStoppointTypePacket(type, true, addr, size,
-                                              GetInterruptTimeout())) {
-      set_all_resources = false;
+    if (!m_gdb_comm.SupportsGDBStoppointPacket(GetGDBStoppointType(wp_res_sp)))
+      error = Status::FromErrorString(
+          "Setting one of the watchpoint resources failed");
+    else
+      error = Status::FromError(
+          SendWatchpointResourcePacket(wp_res_sp, /*insert=*/true));
+    if (error.Fail())
       break;
-    } else {
-      succesfully_set_resources.push_back(wp_res_sp);
-    }
+    succesfully_set_resources.push_back(wp_res_sp);
   }
-  if (set_all_resources) {
+  if (error.Success()) {
     wp_sp->SetEnabled(true, notify);
     for (const auto &wp_res_sp : resources) {
       // LWP_TODO: If we expanded/reused an existing Resource,
@@ -3942,15 +3996,9 @@ Status ProcessGDBRemote::EnableWatchpoint(WatchpointSP wp_sp, bool notify) {
     // We failed to allocate one of the resources.  Unset all
     // of the new resources we did successfully set in the
     // process.
-    for (const auto &wp_res_sp : succesfully_set_resources) {
-      addr_t addr = wp_res_sp->GetLoadAddress();
-      size_t size = wp_res_sp->GetByteSize();
-      GDBStoppointType type = GetGDBStoppointType(wp_res_sp);
-      m_gdb_comm.SendGDBStoppointTypePacket(type, false, addr, size,
-                                            GetInterruptTimeout());
-    }
-    error = Status::FromErrorString(
-        "Setting one of the watchpoint resources failed");
+    for (const auto &wp_res_sp : succesfully_set_resources)
+      llvm::consumeError(
+          SendWatchpointResourcePacket(wp_res_sp, /*insert=*/false));
   }
   return error;
 }
@@ -3991,11 +4039,10 @@ Status ProcessGDBRemote::DisableWatchpoint(WatchpointSP wp_sp, bool notify) {
     std::vector<WatchpointResourceSP> unused_resources;
     for (const auto &wp_res_sp : m_watchpoint_resource_list.Sites()) {
       if (wp_res_sp->ConstituentsContains(wp_sp)) {
-        GDBStoppointType type = GetGDBStoppointType(wp_res_sp);
-        addr_t addr = wp_res_sp->GetLoadAddress();
-        size_t size = wp_res_sp->GetByteSize();
-        if (m_gdb_comm.SendGDBStoppointTypePacket(type, false, addr, size,
-                                                  GetInterruptTimeout())) {
+        if (llvm::Error send_error =
+                SendWatchpointResourcePacket(wp_res_sp, /*insert=*/false)) {
+          LLDB_LOG_ERROR(log, std::move(send_error),
+                         "failed to clear a watchpoint resource: {0}");
           disabled_all = false;
         } else {
           wp_res_sp->RemoveConstituent(wp_sp);

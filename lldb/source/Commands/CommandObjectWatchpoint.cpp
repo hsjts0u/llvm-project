@@ -20,6 +20,7 @@
 #include "lldb/Interpreter/CommandInterpreter.h"
 #include "lldb/Interpreter/CommandOptionArgumentTable.h"
 #include "lldb/Interpreter/CommandReturnObject.h"
+#include "lldb/Interpreter/OptionGroupAddressSpace.h"
 #include "lldb/Symbol/Function.h"
 #include "lldb/Symbol/Variable.h"
 #include "lldb/Symbol/VariableList.h"
@@ -976,6 +977,8 @@ Examples:
     // Absorb the '-w' and '-s' options into our option group.
     m_option_group.Append(&m_option_watchpoint, LLDB_OPT_SET_ALL,
                           LLDB_OPT_SET_1);
+    m_option_group.Append(&m_address_space_options, LLDB_OPT_SET_ALL,
+                          LLDB_OPT_SET_1);
     m_option_group.Finalize();
   }
 
@@ -1098,9 +1101,16 @@ protected:
       }
     }
 
+    llvm::Expected<ProcessAddress> process_addr =
+        m_address_space_options.GetProcessAddress(m_exe_ctx, addr);
+    if (!process_addr) {
+      result.AppendError(llvm::toString(process_addr.takeError()));
+      return;
+    }
+
     Status error;
-    WatchpointSP watch_sp =
-        target->CreateWatchpoint(addr, size, &compiler_type, watch_type, error);
+    WatchpointSP watch_sp = target->CreateWatchpoint(
+        *process_addr, size, &compiler_type, watch_type, error);
     if (watch_sp) {
       watch_sp->SetWatchSpec(std::string(expr));
       Stream &output_stream = result.GetOutputStream();
@@ -1120,6 +1130,7 @@ protected:
 private:
   OptionGroupOptions m_option_group;
   OptionGroupWatchpoint m_option_watchpoint;
+  OptionGroupAddressSpace m_address_space_options;
 };
 
 // CommandObjectWatchpointSet

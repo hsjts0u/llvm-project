@@ -288,6 +288,19 @@ protected:
   llvm::Expected<std::string>
   GetAddressSpaceSuffix(const ProcessAddress &process_addr);
 
+  /// Find the watchpoint resource at the address \a addr of the address space
+  /// \a address_space that a stop reply of the thread \a tid names. A resource
+  /// in a thread specific address space is only the one of its own thread.
+  lldb::WatchpointResourceSP FindWatchpointResourceOfStop(
+      lldb::addr_t addr, lldb::addr_space_t address_space, lldb::tid_t tid);
+
+  /// Send the packet that sets, or clears, the watchpoint resource
+  /// \a wp_res_sp in its address space.
+  ///
+  llvm::Error
+  SendWatchpointResourcePacket(const lldb::WatchpointResourceSP &wp_res_sp,
+                               bool insert);
+
   bool SupportsMemoryTagging() override;
 
   /// Broadcaster event bits definitions.
@@ -463,6 +476,9 @@ protected:
 
   /// Set the stop info of thread \a tid.
   ///
+  /// \param[in] watch_address_space
+  ///     The address space of the addresses of a watchpoint stop.
+  ///
   /// \param[in] thread_sp
   ///     The thread with ID \a tid, if the caller already has it, as in the
   ///     overload above.
@@ -478,6 +494,7 @@ protected:
                     lldb::QueueKind queue_kind, uint64_t queue_serial,
                     std::vector<lldb::addr_t> &added_binaries,
                     StructuredData::ObjectSP &detailed_binaries_info,
+                    lldb::addr_space_t watch_address_space,
                     lldb::ThreadSP thread_sp = nullptr);
 
   void ClearThreadIDList();

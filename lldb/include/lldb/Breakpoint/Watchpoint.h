@@ -58,7 +58,7 @@ public:
     const WatchpointEventData &operator=(const WatchpointEventData &) = delete;
   };
 
-  Watchpoint(Target &target, lldb::addr_t addr, uint32_t size,
+  Watchpoint(Target &target, const ProcessAddress &addr, uint32_t size,
              const CompilerType *type, bool hardware = true);
 
   ~Watchpoint() override;
@@ -199,6 +199,10 @@ private:
   }
 
   void UndoHitCount() { m_hit_counter.Decrement(); }
+
+  /// Read the watched memory as a value of the type of the watchpoint. The
+  /// value has the error of a read that failed.
+  lldb::ValueObjectSP ReadWatchedValue(const ExecutionContext &exe_ctx);
 
   Target &m_target;
   bool m_enabled;           // Is this watchpoint enabled

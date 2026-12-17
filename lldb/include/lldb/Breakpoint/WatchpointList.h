@@ -61,12 +61,12 @@ public:
   /// version.
   ///
   /// \param[in] addr
-  ///     The address to look for.
+  ///     The address to look for, in its address space.
   ///
   /// \result
   ///     A shared pointer to the watchpoint.  May contain a NULL
   ///     pointer if the watchpoint doesn't exist.
-  const lldb::WatchpointSP FindByAddress(lldb::addr_t addr) const;
+  const lldb::WatchpointSP FindByAddress(const ProcessAddress &addr) const;
 
   /// Returns a shared pointer to the watchpoint with watchpoint spec \a spec
   /// - const version.
@@ -97,7 +97,7 @@ public:
   ///
   /// \result
   ///     The ID of the watchpoint, or LLDB_INVALID_WATCH_ID.
-  lldb::watch_id_t FindIDByAddress(lldb::addr_t addr);
+  lldb::watch_id_t FindIDByAddress(const ProcessAddress &addr);
 
   /// Returns the watchpoint id to the watchpoint with watchpoint spec \a
   /// spec.
