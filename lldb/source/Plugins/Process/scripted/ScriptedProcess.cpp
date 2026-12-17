@@ -298,8 +298,10 @@ size_t ScriptedProcess::DoReadMemory(const ProcessAddress &process_addr,
   return bytes_copied;
 }
 
-size_t ScriptedProcess::DoWriteMemory(lldb::addr_t vm_addr, const void *buf,
-                                      size_t size, Status &error) {
+size_t ScriptedProcess::DoWriteMemory(const ProcessAddress &process_addr,
+                                      const void *buf, size_t size,
+                                      Status &error) {
+  lldb::addr_t vm_addr = process_addr.GetValue();
   lldb::DataExtractorSP data_extractor_sp = std::make_shared<DataExtractor>(
       buf, size, GetByteOrder(), GetAddressByteSize());
 

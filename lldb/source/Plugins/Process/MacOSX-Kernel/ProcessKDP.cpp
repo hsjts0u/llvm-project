@@ -607,8 +607,9 @@ size_t ProcessKDP::DoReadMemory(const ProcessAddress &process_addr, void *buf,
   return 0;
 }
 
-size_t ProcessKDP::DoWriteMemory(addr_t addr, const void *buf, size_t size,
-                                 Status &error) {
+size_t ProcessKDP::DoWriteMemory(const ProcessAddress &process_addr,
+                                 const void *buf, size_t size, Status &error) {
+  lldb::addr_t addr = process_addr.GetValue();
   if (m_comm.IsConnected())
     return m_comm.SendRequestWriteMemory(addr, buf, size, error);
   error = Status::FromErrorString("not connected");

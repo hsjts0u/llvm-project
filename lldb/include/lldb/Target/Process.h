@@ -1734,11 +1734,11 @@ public:
   /// found before reading \a cstr_max_len bytes, and the results are always
   /// guaranteed to be null-terminated (at most cstr_max_len - 1 bytes will be
   /// read).
-  size_t ReadCStringFromMemory(lldb::addr_t vm_addr, char *cstr,
+  size_t ReadCStringFromMemory(const ProcessAddress &process_addr, char *cstr,
                                size_t cstr_max_len, Status &error);
 
-  size_t ReadCStringFromMemory(lldb::addr_t vm_addr, std::string &out_str,
-                               Status &error);
+  size_t ReadCStringFromMemory(const ProcessAddress &process_addr,
+                               std::string &out_str, Status &error);
 
   llvm::SmallVector<std::optional<std::string>>
   ReadCStringsFromMemory(llvm::ArrayRef<lldb::addr_t> addresses);
@@ -1746,8 +1746,8 @@ public:
   /// Reads an unsigned integer of the specified byte size from process
   /// memory.
   ///
-  /// \param[in] load_addr
-  ///     A load address of the integer to read.
+  /// \param[in] process_addr
+  ///     The address in the process of the integer to read.
   ///
   /// \param[in] byte_size
   ///     The size in byte of the integer to read.
@@ -1768,7 +1768,7 @@ public:
   ///     byte order differs from the host byte order, the integer
   ///     value will be appropriately byte swapped into host byte
   ///     order.
-  uint64_t ReadUnsignedIntegerFromMemory(lldb::addr_t load_addr,
+  uint64_t ReadUnsignedIntegerFromMemory(const ProcessAddress &process_addr,
                                          size_t byte_size, uint64_t fail_value,
                                          Status &error);
 
@@ -1778,24 +1778,26 @@ public:
   ReadUnsignedIntegersFromMemory(llvm::ArrayRef<lldb::addr_t> addresses,
                                  unsigned byte_size);
 
-  int64_t ReadSignedIntegerFromMemory(lldb::addr_t load_addr, size_t byte_size,
-                                      int64_t fail_value, Status &error);
+  int64_t ReadSignedIntegerFromMemory(const ProcessAddress &process_addr,
+                                      size_t byte_size, int64_t fail_value,
+                                      Status &error);
 
-  llvm::Expected<lldb::addr_t> ReadPointerFromMemory(lldb::addr_t vm_addr);
+  llvm::Expected<lldb::addr_t>
+  ReadPointerFromMemory(const ProcessAddress &process_addr);
 
   /// Use Process::ReadMemoryRanges to efficiently read multiple pointers from
   /// memory at once.
   llvm::SmallVector<std::optional<lldb::addr_t>>
   ReadPointersFromMemory(llvm::ArrayRef<lldb::addr_t> ptr_locs);
 
-  bool WritePointerToMemory(lldb::addr_t vm_addr, lldb::addr_t ptr_value,
-                            Status &error);
+  bool WritePointerToMemory(const ProcessAddress &process_addr,
+                            lldb::addr_t ptr_value, Status &error);
 
   /// Actually do the writing of memory to a process.
   ///
-  /// \param[in] vm_addr
-  ///     A virtual load address that indicates where to start writing
-  ///     memory to.
+  /// \param[in] process_addr
+  ///     The address, and the address space that it is in, that indicates
+  ///     where to start writing memory to.
   ///
   /// \param[in] buf
   ///     A byte buffer that is at least \a size bytes long that
@@ -1809,8 +1811,8 @@ public:
   ///
   /// \return
   ///     The number of bytes that were actually written.
-  virtual size_t DoWriteMemory(lldb::addr_t vm_addr, const void *buf,
-                               size_t size, Status &error) {
+  virtual size_t DoWriteMemory(const ProcessAddress &process_addr,
+                               const void *buf, size_t size, Status &error) {
     error = Status::FromErrorStringWithFormatv(
         "error: {0} does not support writing to processes", GetPluginName());
     return 0;
@@ -1845,26 +1847,29 @@ public:
   ///
   /// \return
   ///     The number of bytes that were actually written.
-  size_t WriteScalarToMemory(lldb::addr_t vm_addr, const Scalar &scalar,
-                             size_t size, Status &error);
+  size_t WriteScalarToMemory(const ProcessAddress &process_addr,
+                             const Scalar &scalar, size_t size, Status &error);
 
-  size_t ReadScalarIntegerFromMemory(lldb::addr_t addr, uint32_t byte_size,
-                                     bool is_signed, Scalar &scalar,
-                                     Status &error);
+  size_t ReadScalarIntegerFromMemory(const ProcessAddress &process_addr,
+                                     uint32_t byte_size, bool is_signed,
+                                     Scalar &scalar, Status &error);
 
   /// Write memory to a process.
   ///
   /// This function will write memory to the current process's address space
   /// and maintain any traps that might be present due to software
-  /// breakpoints.
+  /// breakpoints. Memory outside the default address space is written as it
+  /// is: LLDB does not look for the software breakpoints that it wrote
+  /// there. If the address space has a flat aperture, the memory cache drops
+  /// the bytes that the write replaces in the default address space.
   ///
   /// This function is not meant to be overridden by Process subclasses, the
-  /// subclasses should implement Process::DoWriteMemory (lldb::addr_t,
-  /// size_t, void *).
+  /// subclasses should implement Process::DoWriteMemory (const ProcessAddress
+  /// &, const void *, size_t, Status &).
   ///
-  /// \param[in] vm_addr
-  ///     A virtual load address that indicates where to start writing
-  ///     memory to.
+  /// \param[in] process_addr
+  ///     The address, and the address space that it is in, that indicates
+  ///     where to start writing memory to.
   ///
   /// \param[in] buf
   ///     A byte buffer that is at least \a size bytes long that
@@ -1876,8 +1881,8 @@ public:
   /// \return
   ///     The number of bytes that were actually written.
   // TODO: change this to take an ArrayRef<uint8_t>
-  size_t WriteMemory(lldb::addr_t vm_addr, const void *buf, size_t size,
-                     Status &error);
+  size_t WriteMemory(const ProcessAddress &process_addr, const void *buf,
+                     size_t size, Status &error);
 
   /// Actually allocate memory in the process.
   ///
@@ -3819,8 +3824,8 @@ protected:
   GetStateChangedEventsPrivate(lldb::EventSP &event_sp,
                                const Timeout<std::micro> &timeout);
 
-  size_t WriteMemoryPrivate(lldb::addr_t addr, const void *buf, size_t size,
-                            Status &error);
+  size_t WriteMemoryPrivate(const ProcessAddress &addr, const void *buf,
+                            size_t size, Status &error);
 
   void AppendSTDOUT(const char *s, size_t len);
 

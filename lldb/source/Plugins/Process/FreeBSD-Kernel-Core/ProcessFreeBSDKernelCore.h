@@ -54,7 +54,8 @@ public:
 
   void RefreshStateAfterStop() override;
 
-  size_t DoWriteMemory(lldb::addr_t addr, const void *buf, size_t size,
+  size_t DoWriteMemory(const lldb_private::ProcessAddress &process_addr,
+                       const void *buf, size_t size,
                        lldb_private::Status &error) override;
 
 protected:

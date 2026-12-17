@@ -556,8 +556,10 @@ size_t ProcessWindows::DoReadMemory(const ProcessAddress &process_addr,
   return bytes_read;
 }
 
-size_t ProcessWindows::DoWriteMemory(lldb::addr_t vm_addr, const void *buf,
-                                     size_t size, Status &error) {
+size_t ProcessWindows::DoWriteMemory(const ProcessAddress &process_addr,
+                                     const void *buf, size_t size,
+                                     Status &error) {
+  lldb::addr_t vm_addr = process_addr.GetValue();
   size_t bytes_written = 0;
   error = ProcessDebugger::WriteMemory(vm_addr, buf, size, bytes_written);
   return bytes_written;

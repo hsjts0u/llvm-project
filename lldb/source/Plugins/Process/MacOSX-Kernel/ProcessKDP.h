@@ -109,7 +109,8 @@ public:
   size_t DoReadMemory(const lldb_private::ProcessAddress &addr, void *buf,
                       size_t size, lldb_private::Status &error) override;
 
-  size_t DoWriteMemory(lldb::addr_t addr, const void *buf, size_t size,
+  size_t DoWriteMemory(const lldb_private::ProcessAddress &process_addr,
+                       const void *buf, size_t size,
                        lldb_private::Status &error) override;
 
   lldb::addr_t DoAllocateMemory(size_t size, uint32_t permissions,

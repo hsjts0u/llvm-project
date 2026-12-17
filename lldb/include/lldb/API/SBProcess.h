@@ -209,6 +209,10 @@ public:
   size_t WriteMemory(addr_t addr, const void *buf, size_t size,
                      lldb::SBError &error);
 
+  /// Write memory that may be in a non-default address space.
+  size_t WriteMemory(SBProcessAddress process_addr, const void *buf,
+                     size_t size, lldb::SBError &error);
+
   size_t ReadCStringFromMemory(addr_t addr, void *char_buf, size_t size,
                                lldb::SBError &error);
 

@@ -1057,6 +1057,28 @@ size_t SBProcess::WriteMemory(addr_t addr, const void *src, size_t src_len,
   return bytes_written;
 }
 
+size_t SBProcess::WriteMemory(SBProcessAddress process_addr, const void *src,
+                              size_t src_len, SBError &sb_error) {
+  LLDB_INSTRUMENT_VA(this, process_addr, src, src_len, sb_error);
+
+  ProcessSP process_sp(GetSP());
+  if (!process_sp) {
+    sb_error = Status::FromErrorString("SBProcess is invalid");
+    return 0;
+  }
+
+  Process::StopLocker stop_locker;
+  if (!stop_locker.TryLock(&process_sp->GetRunLock())) {
+    sb_error = Status::FromErrorString("process is running");
+    return 0;
+  }
+
+  TargetAPIMutex api_lock = process_sp->GetTarget().GetAPIMutex();
+  std::lock_guard<TargetAPIMutex> guard(api_lock);
+  return process_sp->WriteMemory(process_addr.ref(), src, src_len,
+                                 sb_error.ref());
+}
+
 void SBProcess::GetStatus(SBStream &status) {
   LLDB_INSTRUMENT_VA(this, status);
 
