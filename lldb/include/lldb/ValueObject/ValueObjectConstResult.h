@@ -12,6 +12,7 @@
 #include "lldb/Core/Value.h"
 #include "lldb/Symbol/CompilerType.h"
 #include "lldb/Utility/ConstString.h"
+#include "lldb/Utility/ProcessAddress.h"
 #include "lldb/Utility/Status.h"
 #include "lldb/ValueObject/ValueObject.h"
 #include "lldb/ValueObject/ValueObjectConstResultImpl.h"
@@ -29,6 +30,7 @@ namespace lldb_private {
 class DataExtractor;
 class ExecutionContextScope;
 class Module;
+class Process;
 
 /// A frozen ValueObject copied into host memory.
 class ValueObjectConstResult : public ValueObject {
@@ -78,6 +80,17 @@ public:
                                     Scalar &scalar, std::string name,
                                     Module *module = nullptr,
                                     ValueObjectManager *manager = nullptr);
+
+  /// Read \a byte_size bytes at \a addr of \a process, as a value of the
+  /// type \a compiler_type.
+  ///
+  /// A ValueObjectMemory reads the memory at an Address, which names an
+  /// address space only through a section. This is the way to the value of
+  /// memory in another address space than the default one.
+  static llvm::Expected<lldb::ValueObjectSP>
+  CreateFromProcessMemory(ExecutionContextScope *exe_scope, Process &process,
+                          const ProcessAddress &addr, size_t byte_size,
+                          const CompilerType &compiler_type, std::string name);
 
   // When an expression fails to evaluate, we return an error
   static lldb::ValueObjectSP Create(ExecutionContextScope *exe_scope,

@@ -20,6 +20,7 @@ add_lldb_library(lldbInterpreter NO_PLUGIN_DEPENDENCIES
   CommandOptionValidators.cpp
   CommandReturnObject.cpp
   OptionArgParser.cpp
+  OptionGroupAddressSpace.cpp
   OptionGroupArchitecture.cpp
   OptionGroupBoolean.cpp
   OptionGroupFile.cpp

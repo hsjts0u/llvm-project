@@ -17,6 +17,7 @@
 #include "lldb/Utility/DataExtractor.h"
 #include "lldb/Utility/Scalar.h"
 #include "lldb/ValueObject/ValueObjectDynamicValue.h"
+#include <cinttypes>
 #include <optional>
 
 namespace lldb_private {
@@ -178,6 +179,22 @@ ValueObjectConstResult::ValueObjectConstResult(
   SetIsConstant();
   SetValueIsValid(true);
   SetAddressTypeOfChildren(eAddressTypeLoad);
+}
+
+llvm::Expected<ValueObjectSP> ValueObjectConstResult::CreateFromProcessMemory(
+    ExecutionContextScope *exe_scope, Process &process,
+    const ProcessAddress &addr, size_t byte_size,
+    const CompilerType &compiler_type, std::string name) {
+  auto data_sp = std::make_shared<DataBufferHeap>(byte_size, '\0');
+  Status error;
+  if (process.ReadMemory(addr, data_sp->GetBytes(), byte_size, error) !=
+      byte_size)
+    return llvm::createStringError("failed to read memory from 0x%" PRIx64
+                                   " of address space %" PRIu64 ": %s",
+                                   addr.GetValue(), addr.GetAddressSpace(),
+                                   error.AsCString());
+  return Create(exe_scope, compiler_type, std::move(name), data_sp,
+                process.GetByteOrder(), process.GetAddressByteSize());
 }
 
 ValueObjectSP ValueObjectConstResult::Create(ExecutionContextScope *exe_scope,
