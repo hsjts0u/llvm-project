@@ -80,3 +80,16 @@ TEST(AddressSpaceTest, ApertureRoundTrip) {
   ASSERT_THAT_EXPECTED(parsed_plain, llvm::Succeeded());
   EXPECT_EQ(parsed_plain->flat_aperture, std::nullopt);
 }
+
+TEST(AddressSpaceTest, ThreadsRoundTrip) {
+  AddressSpaceInfo info{"node", 3, /*is_thread_specific=*/false, std::nullopt,
+                        /*threads=*/{7, 8}};
+  llvm::Expected<AddressSpaceInfo> parsed = llvm::json::parse<AddressSpaceInfo>(
+      ToString(toJSON(info)), "AddressSpaceInfo");
+  ASSERT_THAT_EXPECTED(parsed, llvm::Succeeded());
+  EXPECT_EQ(parsed->threads, info.threads);
+
+  // An address space that lists no thread omits the key.
+  AddressSpaceInfo plain{"global", 1, /*is_thread_specific=*/false};
+  EXPECT_EQ(toJSON(plain).getAsObject()->get("threads"), nullptr);
+}

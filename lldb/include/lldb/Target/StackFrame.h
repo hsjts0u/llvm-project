@@ -172,7 +172,7 @@ public:
   /// \return
   ///     true if the pc was changed.  false if this failed -- possibly
   ///     because this frame is not a live StackFrame.
-  virtual bool ChangePC(lldb::addr_t pc);
+  virtual bool ChangePC(const ProcessAddress &pc);
 
   /// Provide a SymbolContext for this StackFrame's current pc value.
   ///

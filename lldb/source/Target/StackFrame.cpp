@@ -256,13 +256,13 @@ Address StackFrame::GetFrameCodeAddressForSymbolication() {
   return lookup_addr;
 }
 
-bool StackFrame::ChangePC(addr_t pc) {
+bool StackFrame::ChangePC(const ProcessAddress &pc) {
   std::lock_guard<std::recursive_mutex> guard(m_mutex);
   // We can't change the pc value of a history stack frame - it is immutable.
   if (IsHistorical())
     return false;
-  m_frame_code_addr.SetRawAddress(pc);
-  m_frame_code_addr_space = LLDB_DEFAULT_ADDRESS_SPACE_ID;
+  m_frame_code_addr.SetRawAddress(pc.GetValue());
+  m_frame_code_addr_space = pc.GetAddressSpace();
   m_sc.Clear(false);
   m_flags.Reset(0);
   ThreadSP thread_sp(GetThread());

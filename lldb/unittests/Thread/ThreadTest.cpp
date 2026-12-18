@@ -21,16 +21,20 @@
 #endif
 #include "lldb/Core/Debugger.h"
 #include "lldb/Core/Module.h"
+#include "lldb/Core/ModuleSpec.h"
 #include "lldb/Core/Section.h"
 #include "lldb/Host/FileSystem.h"
 #include "lldb/Host/HostInfo.h"
 #include "lldb/Host/HostThread.h"
 #include "lldb/Target/Process.h"
+#include "lldb/Target/RegisterContext.h"
 #include "lldb/Target/StackFrame.h"
 #include "lldb/Target/StopInfo.h"
 #include "lldb/Target/ThreadList.h"
 #include "lldb/Target/ThreadPlanBase.h"
 #include "lldb/Utility/ArchSpec.h"
+#include "lldb/Utility/RegisterValue.h"
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
 using namespace lldb_private;
@@ -123,6 +127,110 @@ class DummyThreadPlan : public ThreadPlanBase {
 public:
   DummyThreadPlan(Thread &thread) : ThreadPlanBase(thread) {}
   ~DummyThreadPlan() override = default;
+};
+
+// The address space in which the test process loads its code, the one that
+// has the pointers of its thread, and the offset from where code is loaded to
+// where the thread runs it.
+const lldb::addr_space_t g_code_space = 2;
+const lldb::addr_space_t g_pointer_space = 3;
+const lldb::addr_t g_code_offset = 0x4000;
+
+// A process that keeps the addresses of its memory accesses.
+class RecordingProcess : public DummyProcess {
+public:
+  RecordingProcess(lldb::TargetSP target_sp, lldb::ListenerSP listener_sp)
+      : DummyProcess(target_sp, listener_sp) {}
+
+  // Gives the pointers of the thread \a tid the address space
+  // g_pointer_space, where the process maps the 0x1000 bytes of code that it
+  // loaded at 0x1000 of g_code_space.
+  void SetAddressSpacesOfThread(lldb::tid_t tid) {
+    SetAddressSpaces(
+        {{"code", g_code_space, false},
+         {"pointers", g_pointer_space, false, std::nullopt, {tid}}});
+    m_mapped_code = {{ProcessAddress(0x1000, g_code_space),
+                      ProcessAddress(0x1000 + g_code_offset, g_pointer_space),
+                      0x1000}};
+  }
+
+  size_t DoReadMemory(const ProcessAddress &process_addr, void *buf,
+                      size_t size, Status &error) override {
+    m_reads.push_back(process_addr);
+    memset(buf, 0, size);
+    return size;
+  }
+
+  size_t DoWriteMemory(const ProcessAddress &process_addr, const void *buf,
+                       size_t size, Status &error) override {
+    m_writes.push_back(process_addr);
+    return size;
+  }
+
+  std::vector<ProcessAddress> m_reads;
+  std::vector<ProcessAddress> m_writes;
+};
+
+// A register context whose registers all have the value of the pc.
+class PCRegisterContext : public RegisterContext {
+public:
+  PCRegisterContext(Thread &thread, lldb::addr_t pc)
+      : RegisterContext(thread, 0), m_pc(pc) {
+    m_reg_info.name = "pc";
+    m_reg_info.byte_size = 8;
+    m_reg_info.encoding = eEncodingUint;
+    m_reg_info.format = eFormatHex;
+  }
+
+  void InvalidateAllRegisters() override {}
+  size_t GetRegisterCount() override { return 1; }
+  const RegisterInfo *GetRegisterInfoAtIndex(size_t reg) override {
+    return &m_reg_info;
+  }
+  size_t GetRegisterSetCount() override { return 0; }
+  const RegisterSet *GetRegisterSet(size_t reg_set) override { return nullptr; }
+  lldb::ByteOrder GetByteOrder() override { return eByteOrderLittle; }
+  bool ReadRegister(const RegisterInfo *reg_info,
+                    RegisterValue &reg_value) override {
+    reg_value = m_pc;
+    return true;
+  }
+  bool WriteRegister(const RegisterInfo *reg_info,
+                     const RegisterValue &reg_value) override {
+    m_pc = reg_value.GetAsUInt64();
+    return true;
+  }
+  uint32_t ConvertRegisterKindToRegisterNumber(lldb::RegisterKind kind,
+                                               uint32_t num) override {
+    return 0;
+  }
+
+private:
+  RegisterInfo m_reg_info{};
+  uint64_t m_pc;
+};
+
+// A thread with the registers of PCRegisterContext.
+class PCThread : public DummyThread {
+public:
+  PCThread(Process &process, lldb::tid_t tid, lldb::addr_t pc)
+      : DummyThread(process, tid), m_pc(pc) {}
+
+  lldb::RegisterContextSP GetRegisterContext() override {
+    if (!m_reg_context_sp)
+      m_reg_context_sp = std::make_shared<PCRegisterContext>(*this, m_pc);
+    return m_reg_context_sp;
+  }
+
+  lldb::RegisterContextSP
+  CreateRegisterContextForFrame(StackFrame *frame) override {
+    if (!frame || frame->GetConcreteFrameIndex() == 0)
+      return GetRegisterContext();
+    return GetUnwinder().CreateRegisterContextForFrame(frame);
+  }
+
+private:
+  lldb::addr_t m_pc;
 };
 } // namespace
 
@@ -512,4 +620,93 @@ TEST_F(ThreadTest, FramePCInAnAddressSpace) {
   EXPECT_EQ(default_frame_sp->GetFrameCodeAddress().GetSection(),
             default_section_sp);
   EXPECT_NE(frame_sp->GetStackID(), default_frame_sp->GetStackID());
+}
+
+// Without an architecture plugin, the pointers of a thread are addresses of
+// the default address space.
+TEST_F(ThreadTest, PointersInDefaultAddressSpace) {
+  ArchSpec arch("x86_64-pc-linux");
+  Platform::SetHostPlatform(
+      platform_linux::PlatformLinux::CreateInstance(true, &arch));
+  DebuggerSP debugger_sp = Debugger::CreateInstance();
+  ASSERT_TRUE(debugger_sp);
+  TargetSP target_sp = CreateTarget(debugger_sp, arch);
+  ASSERT_TRUE(target_sp);
+  ProcessSP process_sp = std::make_shared<RecordingProcess>(
+      target_sp, Listener::MakeListener("dummy"));
+  ThreadSP thread_sp = std::make_shared<PCThread>(*process_sp, 7, 0x5010);
+
+  EXPECT_EQ(thread_sp->GetCodeProcessAddress(0x5010), ProcessAddress(0x5010));
+  EXPECT_EQ(thread_sp->GetDataProcessAddress(0x8000), ProcessAddress(0x8000));
+  EXPECT_EQ(thread_sp->GetCodePointer(0x5010), 0x5010u);
+  RegisterContext &reg_ctx = *thread_sp->GetRegisterContext();
+  EXPECT_EQ(reg_ctx.GetPCProcessAddress(), ProcessAddress(0x5010));
+  EXPECT_TRUE(reg_ctx.SetPC(0x6000));
+  EXPECT_EQ(reg_ctx.GetPCProcessAddress(), ProcessAddress(0x6000));
+}
+
+// The process says which address space has the pointers of a thread, and
+// where it maps the code that it loaded in another address space. The pc is
+// then an address of the loaded code, a write of the pc gives the thread the
+// code pointer of the address, and a register that a thread saved is in the
+// address space of its pointers.
+TEST_F(ThreadTest, PointersInAddressSpaceOfProcess) {
+  ArchSpec arch("x86_64-pc-linux");
+  Platform::SetHostPlatform(
+      platform_linux::PlatformLinux::CreateInstance(true, &arch));
+  DebuggerSP debugger_sp = Debugger::CreateInstance();
+  ASSERT_TRUE(debugger_sp);
+  TargetSP target_sp = CreateTarget(debugger_sp, arch);
+  ASSERT_TRUE(target_sp);
+  auto process_sp = std::make_shared<RecordingProcess>(
+      target_sp, Listener::MakeListener("dummy"));
+  const lldb::tid_t tid = 7;
+  ThreadSP thread_sp = std::make_shared<PCThread>(*process_sp, tid, 0x5010);
+  process_sp->SetAddressSpacesOfThread(tid);
+
+  const ProcessAddress code(0x5010 - g_code_offset, g_code_space);
+  const ProcessAddress data(0x8000, g_pointer_space);
+  // Code that the process maps nowhere has the address of its pointer.
+  EXPECT_EQ(thread_sp->GetCodeProcessAddress(0x8000), data);
+  EXPECT_EQ(thread_sp->GetCodeProcessAddress(0x5010), code);
+  EXPECT_EQ(thread_sp->GetDataProcessAddress(0x8000), data);
+
+  RegisterContext &reg_ctx = *thread_sp->GetRegisterContext();
+  EXPECT_EQ(reg_ctx.GetPCProcessAddress(), code);
+  EXPECT_EQ(reg_ctx.GetPC(), code.GetValue());
+
+  EXPECT_EQ(thread_sp->GetCodePointer(code), 0x5010u);
+  EXPECT_TRUE(reg_ctx.SetPC(code + 4));
+  EXPECT_EQ(reg_ctx.ReadRegisterAsUnsigned(0u, 0), 0x5014u);
+  EXPECT_EQ(reg_ctx.GetPCProcessAddress(), code + 4);
+  // The process maps the code at this address nowhere.
+  const ProcessAddress unmapped(0x3000, g_code_space);
+  EXPECT_EQ(thread_sp->GetCodePointer(unmapped), std::nullopt);
+  EXPECT_FALSE(reg_ctx.SetPC(unmapped));
+  EXPECT_EQ(reg_ctx.GetPCProcessAddress(), code + 4);
+
+  // An address of a section has the address space that the section is loaded
+  // in.
+  ModuleSP module_sp = std::make_shared<Module>(ModuleSpec());
+  SectionSP section_sp = std::make_shared<Section>(
+      module_sp, /*obj_file=*/nullptr, /*sect_id=*/1, "section",
+      eSectionTypeCode, /*file_vm_addr=*/0, /*vm_size=*/0x1000,
+      /*file_offset=*/0, /*file_size=*/0x1000, /*log2align=*/0, /*flags=*/0);
+  target_sp->SetSectionLoadAddress(section_sp, code);
+  EXPECT_TRUE(reg_ctx.SetPC(Address(section_sp, 8)));
+  EXPECT_EQ(reg_ctx.ReadRegisterAsUnsigned(0u, 0), 0x5018u);
+  EXPECT_EQ(reg_ctx.GetPCProcessAddress(), code + 8);
+
+  const RegisterInfo *reg_info = reg_ctx.GetRegisterInfoAtIndex(0);
+  RegisterValue reg_value;
+  EXPECT_TRUE(reg_ctx
+                  .ReadRegisterValueFromMemory(reg_info, 0x8000,
+                                               reg_info->byte_size, reg_value)
+                  .Success());
+  EXPECT_THAT(process_sp->m_reads, testing::ElementsAre(data));
+  EXPECT_TRUE(reg_ctx
+                  .WriteRegisterValueToMemory(reg_info, 0x8000,
+                                              reg_info->byte_size, reg_value)
+                  .Success());
+  EXPECT_THAT(process_sp->m_writes, testing::ElementsAre(data));
 }

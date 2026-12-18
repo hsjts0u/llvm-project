@@ -7470,6 +7470,53 @@ void Process::SetAddressableBitMasks(AddressableBits bit_masks) {
   }
 }
 
+void Process::SetAddressSpaces(std::vector<AddressSpaceInfo> address_spaces) {
+  m_address_spaces = std::move(address_spaces);
+  m_pointer_address_spaces.clear();
+  // A thread is in the list of at most one address space. The first one wins
+  // if a plugin lists it in more.
+  for (const AddressSpaceInfo &info : m_address_spaces)
+    for (lldb::tid_t tid : info.threads)
+      m_pointer_address_spaces.try_emplace(tid, info.space_id);
+}
+
+lldb::addr_space_t Process::GetPointerAddressSpace(lldb::tid_t tid) const {
+  auto pos = m_pointer_address_spaces.find(tid);
+  if (pos == m_pointer_address_spaces.end())
+    return LLDB_DEFAULT_ADDRESS_SPACE_ID;
+  return pos->second;
+}
+
+// Whether the \a size bytes at \a start hold \a address.
+static bool RangeContains(const ProcessAddress &start, lldb::addr_t size,
+                          const ProcessAddress &address) {
+  return address.GetAddressSpace() == start.GetAddressSpace() &&
+         address.GetValue() >= start.GetValue() &&
+         address.GetValue() - start.GetValue() < size;
+}
+
+ProcessAddress
+Process::GetLoadedCodeAddress(const ProcessAddress &mapped_address) const {
+  for (const MappedCode &code : m_mapped_code)
+    if (RangeContains(code.mapped_address, code.size, mapped_address))
+      return code.address +
+             (mapped_address.GetValue() - code.mapped_address.GetValue());
+  return mapped_address;
+}
+
+std::optional<ProcessAddress>
+Process::GetMappedCodeAddress(const ProcessAddress &address,
+                              lldb::addr_space_t address_space) const {
+  if (address.GetAddressSpace() == address_space)
+    return address;
+  for (const MappedCode &code : m_mapped_code)
+    if (code.mapped_address.GetAddressSpace() == address_space &&
+        RangeContains(code.address, code.size, address))
+      return code.mapped_address +
+             (address.GetValue() - code.address.GetValue());
+  return std::nullopt;
+}
+
 llvm::Expected<AddressSpaceInfo>
 Process::GetAddressSpaceInfo(llvm::StringRef address_space_name) {
   if (m_address_spaces.empty())

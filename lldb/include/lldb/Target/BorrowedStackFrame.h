@@ -64,7 +64,7 @@ public:
 
   Address GetFrameCodeAddressForSymbolication() override;
 
-  bool ChangePC(lldb::addr_t pc) override;
+  bool ChangePC(const ProcessAddress &pc) override;
 
   const SymbolContext &
   GetSymbolContext(lldb::SymbolContextItem resolve_scope) override;

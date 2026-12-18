@@ -256,6 +256,39 @@ Thread::~Thread() {
   assert(m_destroy_called);
 }
 
+ProcessAddress Thread::GetCodeProcessAddress(lldb::addr_t pointer) {
+  ProcessSP process_sp = GetProcess();
+  if (!process_sp)
+    return pointer;
+  return process_sp->GetLoadedCodeAddress(GetDataProcessAddress(pointer));
+}
+
+std::optional<lldb::addr_t>
+Thread::GetCodePointer(const ProcessAddress &address) {
+  ProcessSP process_sp = GetProcess();
+  // A pointer is an address of the default address space until the process
+  // says otherwise.
+  if (!process_sp || address.IsInDefaultAddressSpace())
+    return address.GetValue();
+  std::optional<ProcessAddress> mapped_address =
+      process_sp->GetMappedCodeAddress(
+          address, process_sp->GetPointerAddressSpace(GetID()));
+  if (!mapped_address)
+    return std::nullopt;
+  return mapped_address->GetValue();
+}
+
+ProcessAddress Thread::GetDataProcessAddress(lldb::addr_t pointer) {
+  ProcessSP process_sp = GetProcess();
+  if (!process_sp)
+    return pointer;
+  const lldb::addr_space_t address_space =
+      process_sp->GetPointerAddressSpace(GetID());
+  if (address_space == LLDB_DEFAULT_ADDRESS_SPACE_ID)
+    return pointer;
+  return ProcessAddress(pointer, address_space);
+}
+
 void Thread::DestroyThread() {
   m_destroy_called = true;
   m_stop_info_sp.reset();

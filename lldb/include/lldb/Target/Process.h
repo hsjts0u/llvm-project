@@ -19,6 +19,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -2072,6 +2073,34 @@ public:
   llvm::Expected<AddressSpaceInfo>
   GetAddressSpaceInfo(lldb::addr_space_t address_space_id);
 
+  /// Get the address space that lists the thread \a tid as one whose pointers
+  /// are its addresses, or the default address space if none does.
+  lldb::addr_space_t GetPointerAddressSpace(lldb::tid_t tid) const;
+
+  /// Code that the process has at two addresses: the \a size bytes at
+  /// \a address, where its module is loaded, are also at \a mapped_address,
+  /// where threads run them.
+  struct MappedCode {
+    ProcessAddress address;
+    ProcessAddress mapped_address;
+    lldb::addr_t size = 0;
+  };
+
+  /// Get the address at which the module of the code at \a mapped_address is
+  /// loaded, or \a mapped_address itself for code that is mapped nowhere
+  /// else.
+  ProcessAddress
+  GetLoadedCodeAddress(const ProcessAddress &mapped_address) const;
+
+  /// Get the address at which the code that is loaded at \a address is mapped
+  /// in \a address_space, the inverse of GetLoadedCodeAddress.
+  ///
+  /// \return
+  ///     The address, or std::nullopt if the code is not mapped there.
+  std::optional<ProcessAddress>
+  GetMappedCodeAddress(const ProcessAddress &address,
+                       lldb::addr_space_t address_space) const;
+
   /// Map target pointer \p pointer in \p address_space to the load address
   /// used to access its pointee. If the process has no address spaces or
   /// defines a flat aperture for \p address_space, the result is in the
@@ -3616,9 +3645,20 @@ protected:
   ThreadList
       m_extended_thread_list; ///< Constituent for extended threads that may be
                               /// generated, cleared on natural stops
+  /// Set the address spaces of this process, and the address space of the
+  /// pointers of each thread that one of them lists.
+  void SetAddressSpaces(std::vector<AddressSpaceInfo> address_spaces);
+
   /// A list of address spaces for this process. Empty for single address space
-  /// processes.
+  /// processes. A plugin whose address spaces list threads sets it with
+  /// SetAddressSpaces, which keeps m_pointer_address_spaces in step.
   std::vector<AddressSpaceInfo> m_address_spaces;
+  /// The address space of the pointers of each thread that an address space
+  /// lists, by thread id.
+  std::unordered_map<lldb::tid_t, lldb::addr_space_t> m_pointer_address_spaces;
+  /// Where the process maps the code of its modules, for a process that runs
+  /// code at other addresses than the ones its modules are loaded at.
+  std::vector<MappedCode> m_mapped_code;
   lldb::RunDirection m_base_direction; ///< ThreadPlanBase run direction
   uint32_t m_extended_thread_stop_id; ///< The natural stop id when
                                       ///extended_thread_list was last updated

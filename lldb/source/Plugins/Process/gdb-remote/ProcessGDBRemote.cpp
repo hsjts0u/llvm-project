@@ -1025,7 +1025,7 @@ Status ProcessGDBRemote::ConnectToDebugserver(llvm::StringRef connect_url) {
   m_gdb_comm.EnableErrorStringInPacket();
 
   // Empty unless the server advertised "address-spaces+" in qSupported.
-  m_address_spaces = m_gdb_comm.GetAddressSpaces();
+  SetAddressSpaces(m_gdb_comm.GetAddressSpaces());
 
   // First dispatch any commands from the platform:
   auto handle_cmds = [&] (const Args &args) ->  void {
@@ -2241,9 +2241,8 @@ ThreadSP ProcessGDBRemote::SetThreadStopInfo(
               thread_sp->SetThreadHitBreakpointSite();
 
             if (bp_site_sp->ValidForThisThread(*thread_sp)) {
-              // A register holds a bare address.
               if (m_breakpoint_pc_offset != 0)
-                thread_sp->GetRegisterContext()->SetPC(pc.GetValue());
+                thread_sp->GetRegisterContext()->SetPC(pc);
               thread_sp->SetStopInfo(
                   StopInfo::CreateStopReasonWithBreakpointSiteID(
                       *thread_sp, bp_site_sp->GetID()));

@@ -135,9 +135,7 @@ public:
   MemoryCache &GetMemoryCache() { return m_memory_cache; }
   void SetMaxReadSize(size_t size) { m_bytes_left = size; }
   void SetFiller(int filler) { m_filler = filler; }
-  void SetAddressSpaces(std::vector<AddressSpaceInfo> spaces) {
-    m_address_spaces = std::move(spaces);
-  }
+  using Process::SetAddressSpaces;
 };
 
 // A MemoryCache subclass that exposes the otherwise-protected caches so a

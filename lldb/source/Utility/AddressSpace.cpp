@@ -29,7 +29,8 @@ bool fromJSON(const json::Value &value, AddressSpaceInfo &data, Path path) {
   ObjectMapper o(value, path);
   return o && o.map("name", data.name) && o.map("space_id", data.space_id) &&
          o.map("is_thread_specific", data.is_thread_specific) &&
-         o.mapOptional("flat_aperture", data.flat_aperture);
+         o.mapOptional("flat_aperture", data.flat_aperture) &&
+         o.mapOptional("threads", data.threads);
 }
 
 json::Value toJSON(const AddressSpaceInfo &data) {
@@ -38,6 +39,8 @@ json::Value toJSON(const AddressSpaceInfo &data) {
                 {"is_thread_specific", data.is_thread_specific}};
   if (data.flat_aperture)
     object["flat_aperture"] = toJSON(*data.flat_aperture);
+  if (!data.threads.empty())
+    object["threads"] = data.threads;
   return json::Value(std::move(object));
 }
 

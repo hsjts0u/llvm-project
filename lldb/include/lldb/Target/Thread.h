@@ -25,6 +25,7 @@
 #include "lldb/Utility/Broadcaster.h"
 #include "lldb/Utility/CompletionRequest.h"
 #include "lldb/Utility/Event.h"
+#include "lldb/Utility/ProcessAddress.h"
 #include "lldb/Utility/ScriptedMetadata.h"
 #include "lldb/Utility/StructuredData.h"
 #include "lldb/Utility/UnimplementedError.h"
@@ -509,6 +510,23 @@ public:
   }
 
   virtual lldb::RegisterContextSP GetRegisterContext() = 0;
+
+  /// Get the address in the process of the code that this thread runs at
+  /// \a pointer, a code pointer of the thread such as its pc or a return
+  /// address: where the process loaded the module of the code.
+  ProcessAddress GetCodeProcessAddress(lldb::addr_t pointer);
+
+  /// Get the code pointer with which this thread runs the code at
+  /// \a address, the inverse of GetCodeProcessAddress.
+  ///
+  /// \return
+  ///     The pointer, or std::nullopt if the thread cannot run that code.
+  std::optional<lldb::addr_t> GetCodePointer(const ProcessAddress &address);
+
+  /// Get the address in the process of the data that this thread has at
+  /// \a pointer, a data pointer of the thread such as its stack pointer: the
+  /// pointer in the address space that lists the thread.
+  ProcessAddress GetDataProcessAddress(lldb::addr_t pointer);
 
   virtual lldb::RegisterContextSP
   CreateRegisterContextForFrame(StackFrame *frame) = 0;

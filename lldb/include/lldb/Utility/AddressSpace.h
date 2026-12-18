@@ -43,6 +43,10 @@ struct AddressSpaceInfo {
   lldb::addr_space_t space_id = 0;
   bool is_thread_specific = false;
   std::optional<FlatAperture> flat_aperture = std::nullopt;
+  /// The threads whose pointers, such as the pc and the stack pointer in
+  /// their registers, are addresses of this address space. A thread that no
+  /// address space lists has its pointers in the default address space.
+  std::vector<lldb::tid_t> threads = {};
 };
 
 bool fromJSON(const llvm::json::Value &value, AddressSpaceInfo &data,

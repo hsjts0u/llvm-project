@@ -59,7 +59,7 @@ Address BorrowedStackFrame::GetFrameCodeAddressForSymbolication() {
   return m_borrowed_frame_sp->GetFrameCodeAddressForSymbolication();
 }
 
-bool BorrowedStackFrame::ChangePC(addr_t pc) {
+bool BorrowedStackFrame::ChangePC(const ProcessAddress &pc) {
   return m_borrowed_frame_sp->ChangePC(pc);
 }
 
