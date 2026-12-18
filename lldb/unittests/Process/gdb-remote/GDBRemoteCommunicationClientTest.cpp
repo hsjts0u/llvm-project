@@ -204,7 +204,7 @@ static void EnableAddressSpaces(GDBRemoteCommunicationClient &client,
 
 TEST_F(GDBRemoteCommunicationClientTest, GetAddressSpaces) {
   EnableAddressSpaces(client, server);
-  std::future<std::vector<AddressSpaceInfo>> result =
+  std::future<llvm::Expected<std::vector<AddressSpaceInfo>>> result =
       std::async(std::launch::async, [&] { return client.GetAddressSpaces(); });
   StreamGDBRemote escaped;
   llvm::StringRef json =
@@ -213,7 +213,9 @@ TEST_F(GDBRemoteCommunicationClientTest, GetAddressSpaces) {
   escaped.PutEscapedBytes(json.data(), json.size());
   HandlePacket(server, "jAddressSpacesInfo", escaped.GetString());
 
-  std::vector<AddressSpaceInfo> spaces = result.get();
+  llvm::Expected<std::vector<AddressSpaceInfo>> expected_spaces = result.get();
+  ASSERT_THAT_EXPECTED(expected_spaces, llvm::Succeeded());
+  const std::vector<AddressSpaceInfo> &spaces = *expected_spaces;
   ASSERT_EQ(spaces.size(), 2u);
   EXPECT_EQ(spaces[0].name, "global");
   EXPECT_EQ(spaces[0].space_id, 1u);
@@ -225,7 +227,7 @@ TEST_F(GDBRemoteCommunicationClientTest, GetAddressSpaces) {
 
 TEST_F(GDBRemoteCommunicationClientTest, GetAddressSpacesThreadSpecific) {
   EnableAddressSpaces(client, server);
-  std::future<std::vector<AddressSpaceInfo>> result =
+  std::future<llvm::Expected<std::vector<AddressSpaceInfo>>> result =
       std::async(std::launch::async, [&] { return client.GetAddressSpaces(); });
   StreamGDBRemote escaped;
   llvm::StringRef json =
@@ -233,7 +235,9 @@ TEST_F(GDBRemoteCommunicationClientTest, GetAddressSpacesThreadSpecific) {
   escaped.PutEscapedBytes(json.data(), json.size());
   HandlePacket(server, "jAddressSpacesInfo", escaped.GetString());
 
-  std::vector<AddressSpaceInfo> spaces = result.get();
+  llvm::Expected<std::vector<AddressSpaceInfo>> expected_spaces = result.get();
+  ASSERT_THAT_EXPECTED(expected_spaces, llvm::Succeeded());
+  const std::vector<AddressSpaceInfo> &spaces = *expected_spaces;
   ASSERT_EQ(spaces.size(), 1u);
   EXPECT_EQ(spaces[0].name, "private");
   EXPECT_EQ(spaces[0].space_id, 7u);
@@ -242,19 +246,45 @@ TEST_F(GDBRemoteCommunicationClientTest, GetAddressSpacesThreadSpecific) {
 
 TEST_F(GDBRemoteCommunicationClientTest, GetAddressSpacesNotSupported) {
   // Without "address-spaces+" in qSupported the client never sends the packet.
-  EXPECT_TRUE(client.GetAddressSpaces().empty());
+  EXPECT_THAT_EXPECTED(client.GetAddressSpaces(),
+                       llvm::HasValue(testing::IsEmpty()));
 }
 
 TEST_F(GDBRemoteCommunicationClientTest, GetAddressSpacesMalformed) {
   EnableAddressSpaces(client, server);
-  std::future<std::vector<AddressSpaceInfo>> result =
+  std::future<llvm::Expected<std::vector<AddressSpaceInfo>>> result =
       std::async(std::launch::async, [&] { return client.GetAddressSpaces(); });
-  // Missing required fields, so parsing fails and the client returns empty.
+  // Missing required fields, so parsing fails and the client says so.
   StreamGDBRemote escaped;
   llvm::StringRef malformed = R"([{"name":"global"}])";
   escaped.PutEscapedBytes(malformed.data(), malformed.size());
   HandlePacket(server, "jAddressSpacesInfo", escaped.GetString());
-  EXPECT_TRUE(result.get().empty());
+  EXPECT_THAT_EXPECTED(result.get(), llvm::Failed());
+}
+
+TEST_F(GDBRemoteCommunicationClientTest, GetAddressSpacesError) {
+  EnableAddressSpaces(client, server);
+  // An error is not an unsupported packet: the client says that it failed,
+  // and asks again the next time.
+  for (int i = 0; i < 2; ++i) {
+    std::future<llvm::Expected<std::vector<AddressSpaceInfo>>> result =
+        std::async(std::launch::async,
+                   [&] { return client.GetAddressSpaces(); });
+    HandlePacket(server, "jAddressSpacesInfo", "E01");
+    EXPECT_THAT_EXPECTED(result.get(), llvm::Failed());
+  }
+  EXPECT_TRUE(client.GetAddressSpacesSupported());
+}
+
+TEST_F(GDBRemoteCommunicationClientTest, GetAddressSpacesUnsupported) {
+  EnableAddressSpaces(client, server);
+  std::future<llvm::Expected<std::vector<AddressSpaceInfo>>> result =
+      std::async(std::launch::async, [&] { return client.GetAddressSpaces(); });
+  HandlePacket(server, "jAddressSpacesInfo", "");
+  EXPECT_THAT_EXPECTED(result.get(), llvm::HasValue(testing::IsEmpty()));
+  // The client does not send the packet again.
+  EXPECT_THAT_EXPECTED(client.GetAddressSpaces(),
+                       llvm::HasValue(testing::IsEmpty()));
 }
 
 static void EnableLLDBSettings(GDBRemoteCommunicationClient &client,

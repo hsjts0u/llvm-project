@@ -229,11 +229,22 @@ public:
 
   std::vector<lldb::addr_t> GetProcessStandaloneBinaries();
 
-  /// Empty if the server does not support "jAddressSpacesInfo".
-  std::vector<AddressSpaceInfo> GetAddressSpaces();
+  /// Get the address spaces of the process. Empty if the server does not
+  /// support "jAddressSpacesInfo". Fails if the server did not answer the
+  /// packet, or answered with something other than a list of address spaces.
+  llvm::Expected<std::vector<AddressSpaceInfo>> GetAddressSpaces();
 
   /// Whether the server advertised address-space support ("address-spaces+").
   bool GetAddressSpacesSupported() const { return m_supports_address_spaces; }
+
+  /// Whether the server describes its libraries in the reply to
+  /// "jDynamicLoaderLibraryInfo".
+  bool GetDynamicLoaderLibraryInfoSupported() const {
+    return m_supports_library_info;
+  }
+
+  /// Get the reply to "jDynamicLoaderLibraryInfo".
+  llvm::Expected<llvm::json::Value> GetDynamicLoaderLibraryInfo();
 
   void GetRemoteQSupported();
 
@@ -640,6 +651,7 @@ protected:
   LazyBool m_supports_multiprocess = eLazyBoolCalculate;
   LazyBool m_supports_memory_tagging = eLazyBoolCalculate;
   bool m_supports_address_spaces = false;
+  bool m_supports_library_info = false;
   LazyBool m_supports_qSaveCore = eLazyBoolCalculate;
   LazyBool m_uses_native_signals = eLazyBoolCalculate;
   std::optional<xPacketState> m_x_packet_state;

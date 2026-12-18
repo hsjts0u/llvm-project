@@ -243,6 +243,58 @@ On macOS 10.12, iOS 10, tvOS 10, watchOS 3 and newer: High.  If this packet is a
 lldb will not know anything about shared libraries in the inferior, or where the main
 executable loaded.
 
+## jDynamicLoaderLibraryInfo
+
+Ask the server for the libraries of the process, where each one is loaded and
+where the process maps its code.
+Unlike the `qXfer:libraries:read` document, the response can name the address
+space that a library is loaded in.
+
+A server advertises `jDynamicLoaderLibraryInfo+` in its `qSupported` response
+when it has this packet. lldb then reads the libraries with it and not with
+`qXfer:libraries:read`, when a stop reply has the `library` key. It reads
+`jAddressSpacesInfo` again with them, because a new library can come with a new
+address space.
+
+A server must keep reporting an address space for as long as the process has
+something in it: a library that is loaded there, or a breakpoint or a
+watchpoint that lldb set there. lldb does not unload a library or remove a
+breakpoint or a watchpoint when its address space is no longer reported; its
+next packet that names the address space fails.
+
+The response is a JSON dictionary:
+```
+    {"library_infos": [
+      {"pathname": "/tmp/kernel.elf",
+       "load_address": 4096, "address_space": 8,
+       "mapped_at": [
+         {"address_space": 4, "load_address": 12288, "size": 64384},
+         {"address_space": 5, "load_address": 12288, "size": 64384}]}]}
+```
+
+Each library has the following keys:
+
+* `pathname`: the path of the object file of the library.
+* `load_address`: the address of the first section of the library. lldb loads
+  the library there, so its symbols and its breakpoints are at addresses from
+  there on.
+* `address_space` (optional): the id of the address space of `load_address`,
+  as `jAddressSpacesInfo` reports it. Without it, the address is in the default
+  address space.
+* `mapped_at` (optional): the other places where the process has the code of
+  the library, for a process whose threads run a library at another address
+  than the one it is loaded at, such as nodes that each hold a copy of the
+  library at an address of their own. Each entry says that the `size` bytes of
+  the library from its `load_address` on are also at the `load_address` of the
+  entry, in the `address_space` of the entry. A code pointer of a thread, such
+  as its pc or a return address, is then code of the library when it is in an
+  entry of the address space that lists the thread (see the `threads` key of
+  `jAddressSpacesInfo`).
+
+**Priority To Implement:** Only needed for a process that loads libraries in
+another address space than the default one, or runs them at other addresses
+than they are loaded at.
+
 ## jGetSharedCacheInfo
 
 This packet asks the remote debug stub to send the details about the inferior's

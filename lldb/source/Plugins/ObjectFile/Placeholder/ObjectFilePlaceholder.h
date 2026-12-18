@@ -57,7 +57,8 @@ public:
 
   void CreateSections(lldb_private::SectionList &unified_section_list) override;
 
-  bool SetLoadAddress(lldb_private::Target &target, lldb::addr_t value,
+  bool SetLoadAddress(lldb_private::Target &target,
+                      const lldb_private::ProcessAddress &value,
                       bool value_is_offset) override;
 
   void Dump(lldb_private::Stream *s) override;

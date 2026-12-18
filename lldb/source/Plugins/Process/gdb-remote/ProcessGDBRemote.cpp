@@ -1025,7 +1025,7 @@ Status ProcessGDBRemote::ConnectToDebugserver(llvm::StringRef connect_url) {
   m_gdb_comm.EnableErrorStringInPacket();
 
   // Empty unless the server advertised "address-spaces+" in qSupported.
-  SetAddressSpaces(m_gdb_comm.GetAddressSpaces());
+  UpdateAddressSpaces();
 
   // First dispatch any commands from the platform:
   auto handle_cmds = [&] (const Args &args) ->  void {
@@ -3663,6 +3663,16 @@ size_t ProcessGDBRemote::PutSTDIN(const char *src, size_t src_len,
     m_gdb_comm.SendStdinNotification(src, src_len, GetInterruptTimeout());
   }
   return 0;
+}
+
+void ProcessGDBRemote::UpdateAddressSpaces() {
+  llvm::Expected<std::vector<AddressSpaceInfo>> address_spaces =
+      m_gdb_comm.GetAddressSpaces();
+  if (address_spaces)
+    SetAddressSpaces(std::move(*address_spaces));
+  else
+    LLDB_LOG_ERROR(GetLog(GDBRLog::Process), address_spaces.takeError(),
+                   "keeping the address spaces of the process: {0}");
 }
 
 llvm::Expected<std::string>
@@ -6388,7 +6398,101 @@ llvm::Error ProcessGDBRemote::GetGDBServerRegisterInfo(ArchSpec &arch_to_use) {
                    "the debug server did not describe any registers");
 }
 
+namespace {
+/// An address of the reply to jDynamicLoaderLibraryInfo, which is in the
+/// default address space unless the reply names another one.
+struct LibraryInfoAddress {
+  lldb::addr_t load_address = LLDB_INVALID_ADDRESS;
+  lldb::addr_space_t address_space = LLDB_DEFAULT_ADDRESS_SPACE_ID;
+
+  ProcessAddress GetProcessAddress() const {
+    return ProcessAddress(load_address, address_space);
+  }
+};
+
+/// A place where the process has the code of a library, other than the one
+/// where the library is loaded.
+struct LibraryInfoMapping {
+  LibraryInfoAddress address;
+  lldb::addr_t size = 0;
+};
+
+/// A library of the reply to jDynamicLoaderLibraryInfo.
+struct LibraryInfo {
+  std::string pathname;
+  LibraryInfoAddress address;
+  std::vector<LibraryInfoMapping> mapped_at;
+};
+
+struct LibraryInfos {
+  std::vector<LibraryInfo> library_infos;
+};
+
+bool MapAddress(llvm::json::ObjectMapper &o, LibraryInfoAddress &address) {
+  return o.map("load_address", address.load_address) &&
+         o.mapOptional("address_space", address.address_space);
+}
+
+bool fromJSON(const llvm::json::Value &value, LibraryInfoMapping &mapping,
+              llvm::json::Path path) {
+  llvm::json::ObjectMapper o(value, path);
+  return o && MapAddress(o, mapping.address) && o.map("size", mapping.size);
+}
+
+bool fromJSON(const llvm::json::Value &value, LibraryInfo &library,
+              llvm::json::Path path) {
+  llvm::json::ObjectMapper o(value, path);
+  return o && o.map("pathname", library.pathname) &&
+         MapAddress(o, library.address) &&
+         o.mapOptional("mapped_at", library.mapped_at);
+}
+
+bool fromJSON(const llvm::json::Value &value, LibraryInfos &infos,
+              llvm::json::Path path) {
+  llvm::json::ObjectMapper o(value, path);
+  return o && o.map("library_infos", infos.library_infos);
+}
+} // namespace
+
+llvm::Expected<LoadedModuleInfoList>
+ProcessGDBRemote::GetLoadedModuleListFromLibraryInfo(
+    std::vector<MappedCode> &mapped_code) {
+  llvm::Expected<llvm::json::Value> reply =
+      m_gdb_comm.GetDynamicLoaderLibraryInfo();
+  if (!reply)
+    return reply.takeError();
+  // A reply with a library or a mapping that lacks a key, or that has a key
+  // of another type, loads nothing.
+  LibraryInfos infos;
+  llvm::json::Path::Root root("jDynamicLoaderLibraryInfo");
+  if (!fromJSON(*reply, infos, root))
+    return root.getError();
+
+  LoadedModuleInfoList list;
+  mapped_code.clear();
+  for (const LibraryInfo &library : infos.library_infos) {
+    const ProcessAddress load_address = library.address.GetProcessAddress();
+    LoadedModuleInfoList::LoadedModuleInfo module;
+    module.set_name(library.pathname);
+    module.set_base(load_address.GetValue());
+    module.set_base_address_space(load_address.GetAddressSpace());
+    module.set_base_is_offset(false);
+    list.add(module);
+
+    for (const LibraryInfoMapping &mapping : library.mapped_at)
+      mapped_code.push_back(
+          {load_address, mapping.address.GetProcessAddress(), mapping.size});
+  }
+  return list;
+}
+
 llvm::Expected<LoadedModuleInfoList> ProcessGDBRemote::GetLoadedModuleList() {
+  if (m_gdb_comm.GetDynamicLoaderLibraryInfoSupported()) {
+    // LoadModules takes the mapped code of the libraries with the list.
+    std::vector<MappedCode> mapped_code;
+    return GetLoadedModuleListFromLibraryInfo(mapped_code);
+  }
+
   Log *log = GetLog(LLDBLog::Process);
   LLDB_LOGF(log, "ProcessGDBRemote::%s", __FUNCTION__);
 
@@ -6546,10 +6650,9 @@ llvm::Expected<LoadedModuleInfoList> ProcessGDBRemote::GetLoadedModuleList() {
   }
 }
 
-lldb::ModuleSP ProcessGDBRemote::LoadModuleAtAddress(const FileSpec &file,
-                                                     lldb::addr_t link_map,
-                                                     lldb::addr_t base_addr,
-                                                     bool value_is_offset) {
+lldb::ModuleSP ProcessGDBRemote::LoadModuleAtAddress(
+    const FileSpec &file, lldb::addr_t link_map,
+    const ProcessAddress &base_addr, bool value_is_offset) {
   DynamicLoader *loader = GetDynamicLoader();
   if (!loader)
     return nullptr;
@@ -6565,9 +6668,17 @@ llvm::Error ProcessGDBRemote::LoadModules() {
     return llvm::ErrorSuccess();
 
   // request a list of loaded libraries from GDBServer
-  llvm::Expected<LoadedModuleInfoList> module_list = GetLoadedModuleList();
+  std::vector<MappedCode> mapped_code;
+  llvm::Expected<LoadedModuleInfoList> module_list =
+      m_gdb_comm.GetDynamicLoaderLibraryInfoSupported()
+          ? GetLoadedModuleListFromLibraryInfo(mapped_code)
+          : GetLoadedModuleList();
   if (!module_list)
     return module_list.takeError();
+  m_mapped_code = std::move(mapped_code);
+
+  // A library can be in an address space that the process did not have before.
+  UpdateAddressSpaces();
 
   // get a list of all the modules
   ModuleList new_modules;
@@ -6590,8 +6701,10 @@ llvm::Error ProcessGDBRemote::LoadModules() {
 
     FileSpec file(mod_name);
     FileSystem::Instance().Resolve(file);
-    lldb::ModuleSP module_sp =
-        LoadModuleAtAddress(file, link_map, mod_base, mod_base_is_offset);
+    lldb::ModuleSP module_sp = LoadModuleAtAddress(
+        file, link_map,
+        ProcessAddress(mod_base, modInfo.get_base_address_space()),
+        mod_base_is_offset);
 
     if (module_sp.get())
       new_modules.Append(module_sp);

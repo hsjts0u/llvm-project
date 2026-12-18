@@ -233,6 +233,11 @@ public:
 
   llvm::Expected<LoadedModuleInfoList> GetLoadedModuleList() override;
 
+  /// Get the libraries of the reply to "jDynamicLoaderLibraryInfo", and in
+  /// \a mapped_code where the reply says that the process maps their code.
+  llvm::Expected<LoadedModuleInfoList>
+  GetLoadedModuleListFromLibraryInfo(std::vector<MappedCode> &mapped_code);
+
   Status GetFileLoadAddress(const FileSpec &file, bool &is_loaded,
                             lldb::addr_t &load_addr) override;
 
@@ -287,6 +292,10 @@ protected:
   /// address space. Fails if the server or the address cannot name the space.
   llvm::Expected<std::string>
   GetAddressSpaceSuffix(const ProcessAddress &process_addr);
+
+  /// Read the address spaces of the process from the server. Keeps the ones
+  /// that the process has if the server fails to list them.
+  void UpdateAddressSpaces();
 
   /// Find the watchpoint resource at the address \a addr of the address space
   /// \a address_space that a stop reply of the thread \a tid names. A resource
@@ -526,7 +535,7 @@ protected:
 
   lldb::ModuleSP LoadModuleAtAddress(const FileSpec &file,
                                      lldb::addr_t link_map,
-                                     lldb::addr_t base_addr,
+                                     const ProcessAddress &base_addr,
                                      bool value_is_offset);
 
   Status UpdateAutomaticSignalFiltering() override;
