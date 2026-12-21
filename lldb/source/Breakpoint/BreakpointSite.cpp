@@ -30,12 +30,11 @@ BreakpointSite::BreakpointSite(const BreakpointLocationSP &constituent,
   m_constituents.Add(constituent);
 }
 
-BreakpointSite::~BreakpointSite() {
-  BreakpointLocationSP bp_loc_sp;
-  const size_t constituent_count = m_constituents.GetSize();
-  for (size_t i = 0; i < constituent_count; i++)
-    llvm::consumeError(m_constituents.GetByIndex(i)->ClearBreakpointSite());
-}
+// A site is only destroyed with constituents left when it could not be
+// enabled: Process::CreateBreakpointSite discards it before giving it to the
+// location. That location may hold good sites in other address spaces, which
+// calling ClearBreakpointSite on it here would remove, so do nothing.
+BreakpointSite::~BreakpointSite() = default;
 
 break_id_t BreakpointSite::GetNextID() {
   static break_id_t g_next_id = 0;

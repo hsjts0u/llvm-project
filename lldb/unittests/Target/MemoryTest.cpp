@@ -2163,6 +2163,10 @@ public:
 
   // A breakpoint site needs no trap written to exist.
   Status EnableBreakpointSite(BreakpointSite *site) override {
+    if (m_no_sites ||
+        site->GetProcessAddress().GetAddressSpace() == m_no_sites_addr_space)
+      return Status::FromErrorString(
+          "no breakpoint sites in this address space");
     m_enabled_sites.push_back(site->GetProcessAddress());
     return {};
   }
@@ -2177,6 +2181,10 @@ public:
 
   std::vector<ProcessAddress> m_reads;
   std::vector<ProcessAddress> m_enabled_sites;
+  /// The address space in which no breakpoint site can be enabled, if any.
+  std::optional<lldb::addr_space_t> m_no_sites_addr_space;
+  /// Whether no breakpoint site can be enabled in any address space.
+  bool m_no_sites = false;
 };
 
 // An object file that reads its sections from the memory of a process.
@@ -2611,6 +2619,147 @@ TEST_F(MemoryTest, TestBreakpointSiteInAddressSpace) {
   EXPECT_FALSE(target->CreateBreakpoint(
       ProcessAddress(0x5000, AddressSpaceProcess::g_addr_space),
       /*internal=*/true, /*hardware=*/false));
+}
+
+// Test that a breakpoint location has a site in each address space that its
+// section is loaded in.
+TEST_F(MemoryTest, TestBreakpointSitesInTwoAddressSpaces) {
+  AddressSpaceTestTarget test;
+  ASSERT_TRUE(test.process_sp);
+  Target *target = test.target_sp.get();
+
+  // The section is loaded in the other address space first.
+  const ProcessAddress default_load_addr = 0x8000;
+  ASSERT_TRUE(
+      target->SetSectionLoadAddress(test.section_sp, default_load_addr));
+  const ProcessAddress pc = test.load_addr + 0x10;
+  const ProcessAddress default_pc = default_load_addr + 0x10;
+
+  BreakpointSP bp_sp =
+      target->CreateBreakpoint(pc, /*internal=*/true, /*hardware=*/false);
+  ASSERT_TRUE(bp_sp);
+  ASSERT_EQ(bp_sp->GetNumLocations(), 1u);
+  BreakpointLocationSP loc_sp = bp_sp->GetLocationAtIndex(0);
+
+  // The one location has a site for each copy of its code, the first of which
+  // is where the section was loaded first.
+  auto &sites = test.process_sp->GetBreakpointSiteList();
+  EXPECT_THAT(test.process_sp->m_enabled_sites,
+              testing::ElementsAre(pc, default_pc));
+  ASSERT_EQ(loc_sp->GetBreakpointSites().size(), 2u);
+  EXPECT_EQ(loc_sp->GetBreakpointSites()[0], sites.FindByAddress(pc));
+  EXPECT_EQ(loc_sp->GetBreakpointSites()[1], sites.FindByAddress(default_pc));
+  ASSERT_TRUE(sites.FindByAddress(default_pc));
+  EXPECT_TRUE(
+      sites.FindByAddress(default_pc)->IsBreakpointAtThisSite(bp_sp->GetID()));
+
+  // Resolving the location again changes nothing.
+  EXPECT_THAT_ERROR(loc_sp->ResolveBreakpointSite(), llvm::Succeeded());
+  EXPECT_EQ(test.process_sp->m_enabled_sites.size(), 2u);
+  EXPECT_EQ(loc_sp->GetBreakpointSites().size(), 2u);
+
+  // The location loses the site of an address space that its section is
+  // unloaded from, and keeps the other one.
+  ASSERT_TRUE(target->SetSectionUnloaded(test.section_sp, test.load_addr));
+  EXPECT_THAT_ERROR(loc_sp->ResolveBreakpointSite(), llvm::Succeeded());
+  EXPECT_FALSE(sites.FindByAddress(pc));
+  ASSERT_EQ(loc_sp->GetBreakpointSites().size(), 1u);
+  EXPECT_EQ(loc_sp->GetBreakpointSites()[0], sites.FindByAddress(default_pc));
+  EXPECT_TRUE(loc_sp->IsResolved());
+
+  // It gets one again when the section is loaded there, at another address.
+  const ProcessAddress new_load_addr(0x4000, AddressSpaceProcess::g_addr_space);
+  ASSERT_TRUE(target->SetSectionLoadAddress(test.section_sp, new_load_addr));
+  EXPECT_THAT_ERROR(loc_sp->ResolveBreakpointSite(), llvm::Succeeded());
+  EXPECT_EQ(loc_sp->GetBreakpointSites().size(), 2u);
+  EXPECT_TRUE(sites.FindByAddress(new_load_addr + 0x10));
+
+  // A disabled location has no site in either address space.
+  EXPECT_THAT_ERROR(loc_sp->ClearBreakpointSite(), llvm::Succeeded());
+  EXPECT_FALSE(loc_sp->IsResolved());
+  EXPECT_FALSE(sites.FindByAddress(default_pc));
+  EXPECT_FALSE(sites.FindByAddress(new_load_addr + 0x10));
+}
+
+// Test that a location whose section is loaded in two address spaces keeps
+// the site of one of them when the process can't make a site in the other.
+TEST_F(MemoryTest, TestBreakpointSiteFailsInOneAddressSpace) {
+  AddressSpaceTestTarget test;
+  ASSERT_TRUE(test.process_sp);
+  Target *target = test.target_sp.get();
+
+  // The section is loaded in the other address space first, so the site that
+  // fails is the second one.
+  const ProcessAddress default_load_addr = 0x8000;
+  ASSERT_TRUE(
+      target->SetSectionLoadAddress(test.section_sp, default_load_addr));
+  const ProcessAddress pc = test.load_addr + 0x10;
+  const ProcessAddress default_pc = default_load_addr + 0x10;
+  test.process_sp->m_no_sites_addr_space = LLDB_DEFAULT_ADDRESS_SPACE_ID;
+
+  BreakpointSP bp_sp =
+      target->CreateBreakpoint(pc, /*internal=*/true, /*hardware=*/false);
+  ASSERT_TRUE(bp_sp);
+  ASSERT_EQ(bp_sp->GetNumLocations(), 1u);
+  BreakpointLocationSP loc_sp = bp_sp->GetLocationAtIndex(0);
+
+  auto &sites = test.process_sp->GetBreakpointSiteList();
+  EXPECT_THAT(test.process_sp->m_enabled_sites, testing::ElementsAre(pc));
+  ASSERT_EQ(loc_sp->GetBreakpointSites().size(), 1u);
+  EXPECT_EQ(loc_sp->GetBreakpointSites()[0], sites.FindByAddress(pc));
+  EXPECT_TRUE(sites.FindByAddress(pc));
+  EXPECT_FALSE(sites.FindByAddress(default_pc));
+  EXPECT_TRUE(loc_sp->IsResolved());
+
+  // Resolving the location again fails for the same address space, and keeps
+  // the site of the other one.
+  EXPECT_THAT_ERROR(
+      loc_sp->ResolveBreakpointSite(),
+      llvm::FailedWithMessage(
+          llvm::formatv("Failed to add breakpoint site at {0}", default_pc)
+              .str()));
+  ASSERT_EQ(loc_sp->GetBreakpointSites().size(), 1u);
+  EXPECT_EQ(loc_sp->GetBreakpointSites()[0], sites.FindByAddress(pc));
+  EXPECT_THAT(test.process_sp->m_enabled_sites, testing::ElementsAre(pc));
+
+  // The location gets the site when the process can make it.
+  test.process_sp->m_no_sites_addr_space.reset();
+  EXPECT_THAT_ERROR(loc_sp->ResolveBreakpointSite(), llvm::Succeeded());
+  EXPECT_THAT(test.process_sp->m_enabled_sites,
+              testing::ElementsAre(pc, default_pc));
+  EXPECT_EQ(loc_sp->GetBreakpointSites().size(), 2u);
+}
+
+// Test that a location whose section is loaded in two address spaces names
+// every address that the process could not make a site at.
+TEST_F(MemoryTest, TestBreakpointSiteFailsInEveryAddressSpace) {
+  AddressSpaceTestTarget test;
+  ASSERT_TRUE(test.process_sp);
+  Target *target = test.target_sp.get();
+
+  const ProcessAddress default_load_addr = 0x8000;
+  ASSERT_TRUE(
+      target->SetSectionLoadAddress(test.section_sp, default_load_addr));
+  const ProcessAddress pc = test.load_addr + 0x10;
+  const ProcessAddress default_pc = default_load_addr + 0x10;
+  test.process_sp->m_no_sites = true;
+
+  BreakpointSP bp_sp =
+      target->CreateBreakpoint(pc, /*internal=*/true, /*hardware=*/false);
+  ASSERT_TRUE(bp_sp);
+  ASSERT_EQ(bp_sp->GetNumLocations(), 1u);
+  BreakpointLocationSP loc_sp = bp_sp->GetLocationAtIndex(0);
+  EXPECT_TRUE(loc_sp->GetBreakpointSites().empty());
+  EXPECT_FALSE(loc_sp->IsResolved());
+
+  EXPECT_THAT_ERROR(
+      loc_sp->ResolveBreakpointSite(),
+      llvm::FailedWithMessage(
+          llvm::formatv("Failed to add breakpoint sites at {0}, {1}", pc,
+                        default_pc)
+              .str()));
+  EXPECT_TRUE(loc_sp->GetBreakpointSites().empty());
+  EXPECT_TRUE(test.process_sp->m_enabled_sites.empty());
 }
 
 // Test that threads stepping over breakpoints at the same address in two

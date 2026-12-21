@@ -22,13 +22,12 @@ using namespace lldb_private;
 BreakpointResolverAddress::BreakpointResolverAddress(
     const BreakpointSP &bkpt, const Address &addr, const FileSpec &module_spec)
     : BreakpointResolver(bkpt, BreakpointResolver::AddressResolver),
-      m_addr(addr), m_resolved_addr(LLDB_INVALID_ADDRESS),
-      m_module_filespec(module_spec) {}
+      m_addr(addr), m_resolved_addrs(), m_module_filespec(module_spec) {}
 
 BreakpointResolverAddress::BreakpointResolverAddress(const BreakpointSP &bkpt,
                                                      const Address &addr)
     : BreakpointResolver(bkpt, BreakpointResolver::AddressResolver),
-      m_addr(addr), m_resolved_addr(LLDB_INVALID_ADDRESS) {}
+      m_addr(addr), m_resolved_addrs() {}
 
 BreakpointResolverSP BreakpointResolverAddress::CreateFromStructuredData(
     const StructuredData::Dictionary &options_dict, Status &error) {
@@ -141,7 +140,7 @@ Searcher::CallbackReturn BreakpointResolverAddress::SearchCallback(
         }
       }
 
-      m_resolved_addr = m_addr.GetProcessAddress(&breakpoint.GetTarget());
+      m_resolved_addrs = m_addr.GetProcessAddresses(&breakpoint.GetTarget());
       BreakpointLocationSP bp_loc_sp(AddLocation(m_addr));
       if (bp_loc_sp && !breakpoint.IsInternal()) {
         StreamString s;
@@ -150,10 +149,10 @@ Searcher::CallbackReturn BreakpointResolverAddress::SearchCallback(
       }
     } else {
       BreakpointLocationSP loc_sp = breakpoint.GetLocationAtIndex(0);
-      ProcessAddress cur_load_location =
-          m_addr.GetProcessAddress(&breakpoint.GetTarget());
-      if (cur_load_location != m_resolved_addr) {
-        m_resolved_addr = cur_load_location;
+      std::vector<ProcessAddress> cur_load_locations =
+          m_addr.GetProcessAddresses(&breakpoint.GetTarget());
+      if (cur_load_locations != m_resolved_addrs) {
+        m_resolved_addrs = std::move(cur_load_locations);
         if (llvm::Error error = loc_sp->ClearBreakpointSite())
           LLDB_LOG_ERROR(log, std::move(error), "{0}");
         if (llvm::Error error = loc_sp->ResolveBreakpointSite())

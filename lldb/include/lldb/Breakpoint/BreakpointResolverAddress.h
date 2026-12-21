@@ -13,6 +13,8 @@
 #include "lldb/Core/ModuleSpec.h"
 #include "lldb/Utility/ProcessAddress.h"
 
+#include <vector>
+
 namespace lldb_private {
 
 /// \class BreakpointResolverAddress BreakpointResolverAddress.h
@@ -64,8 +66,9 @@ public:
 protected:
   Address m_addr;               // The address - may be Section Offset or
                                 // may be just an offset
-  ProcessAddress m_resolved_addr; // The current value of the resolved load
-                                  // address for this breakpoint,
+  /// The current values of the resolved load address for this breakpoint, one
+  /// in each address space that the section of the address is loaded in.
+  std::vector<ProcessAddress> m_resolved_addrs;
   FileSpec m_module_filespec;   // If this filespec is Valid, and m_addr is an
                                 // offset, then it will be converted
   // to a Section+Offset address in this module, whenever that module gets

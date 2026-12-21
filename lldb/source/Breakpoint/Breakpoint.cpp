@@ -269,10 +269,11 @@ llvm::Error Breakpoint::SetIsHardware(bool is_hardware) {
     if (!location_sp || !location_sp->IsEnabled())
       continue;
 
-    lldb::BreakpointSiteSP breakpoint_site_sp =
-        location_sp->GetBreakpointSite();
-    if (!breakpoint_site_sp ||
-        breakpoint_site_sp->GetType() == BreakpointSite::eHardware)
+    if (llvm::none_of(location_sp->GetBreakpointSites(),
+                      [](const lldb::BreakpointSiteSP &breakpoint_site_sp) {
+                        return breakpoint_site_sp->GetType() !=
+                               BreakpointSite::eHardware;
+                      }))
       continue;
 
     locations.push_back(location_sp);

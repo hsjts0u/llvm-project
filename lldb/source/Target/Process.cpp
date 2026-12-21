@@ -1760,29 +1760,42 @@ static bool ShouldShowError(Process &process) {
   llvm_unreachable("unhandled process state");
 }
 
-static ProcessAddress
-ComputeConstituentLoadAddress(BreakpointLocation &constituent, Process &proc) {
+// The addresses at which \a constituent needs a breakpoint site. A section has
+// one load address in each address space that it is loaded in, and each of
+// them has a copy of the code that needs a trap of its own.
+static std::vector<ProcessAddress>
+ComputeConstituentLoadAddresses(BreakpointLocation &constituent,
+                                Process &proc) {
   // Reset the IsIndirect flag here, in case the location changes from pointing
   // from an indirect symbol to a regular symbol.
   constituent.SetIsIndirect(false);
 
   Target &target = proc.GetTarget();
+  const Address &address = constituent.GetAddress();
+  auto opcode_load_addresses = [&] {
+    std::vector<ProcessAddress> load_addrs =
+        address.GetProcessAddresses(&target);
+    const AddressClass addr_class = address.GetAddressClass();
+    for (ProcessAddress &load_addr : load_addrs)
+      load_addr = ProcessAddress(
+          target.GetOpcodeLoadAddress(load_addr.GetValue(), addr_class),
+          load_addr.GetAddressSpace());
+    return load_addrs;
+  };
 
   if (!constituent.ShouldResolveIndirectFunctions())
-    return constituent.GetAddress().GetOpcodeProcessAddress(&target);
+    return opcode_load_addresses();
 
-  const Symbol *symbol =
-      constituent.GetAddress().CalculateSymbolContextSymbol();
+  const Symbol *symbol = address.CalculateSymbolContextSymbol();
   if (!symbol || !symbol->IsIndirect())
-    return constituent.GetAddress().GetOpcodeProcessAddress(&target);
+    return opcode_load_addresses();
 
   // An indirect symbol is involved. Resolving it calls a function in the
   // inferior, which returns a bare address. That only names an address in the
   // default address space.
-  if (!constituent.GetAddress()
-           .GetProcessAddress(&target)
-           .IsInDefaultAddressSpace())
-    return LLDB_INVALID_ADDRESS;
+  if (!address.GetProcessAddresses(&target).empty() &&
+      address.GetLoadAddress(&target) == LLDB_INVALID_ADDRESS)
+    return {};
 
   Status error;
   Address symbol_address = symbol->GetAddress();
@@ -1797,12 +1810,13 @@ ComputeConstituentLoadAddress(BreakpointLocation &constituent, Process &proc) {
         error.AsCString() ? error.AsCString() : "unknown error");
     // FIXME: ShouldShowError must only guard the error message.
     // FIXME: Use diagnostics instead of printing "warning" to the async output.
-    return LLDB_INVALID_ADDRESS;
+    return {};
   }
 
+  // The function that an indirect symbol resolves to is at one address.
   Address resolved_address(load_addr);
   constituent.SetIsIndirect(true);
-  return resolved_address.GetOpcodeLoadAddress(&target);
+  return {resolved_address.GetOpcodeLoadAddress(&target)};
 }
 
 llvm::Error Process::FlushDelayedBreakpoints() {
@@ -1834,12 +1848,20 @@ llvm::Error Process::UpdateBreakpointSites(
   return error;
 }
 
+std::vector<ProcessAddress>
+Process::GetBreakpointSiteAddresses(BreakpointLocation &constituent) {
+  std::vector<ProcessAddress> load_addrs =
+      ComputeConstituentLoadAddresses(constituent, *this);
+  llvm::erase_if(load_addrs, [](const ProcessAddress &load_addr) {
+    return load_addr.GetValue() == LLDB_INVALID_ADDRESS;
+  });
+  return load_addrs;
+}
+
 lldb::break_id_t
 Process::CreateBreakpointSite(const BreakpointLocationSP &constituent,
+                              const ProcessAddress &load_addr,
                               bool use_hardware) {
-  const ProcessAddress load_addr =
-      ComputeConstituentLoadAddress(*constituent, *this);
-
   if (load_addr.GetValue() == LLDB_INVALID_ADDRESS)
     return LLDB_INVALID_BREAK_ID;
 

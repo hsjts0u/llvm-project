@@ -12,6 +12,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <vector>
 
 #include "lldb/Breakpoint/BreakpointOptions.h"
 #include "lldb/Breakpoint/StoppointHitCounter.h"
@@ -188,10 +189,10 @@ public:
 
   // The next section deals with this location's breakpoint sites.
 
-  /// Try to resolve the breakpoint site for this location.
+  /// Try to resolve the breakpoint sites for this location.
   llvm::Error ResolveBreakpointSite();
 
-  /// Clear this breakpoint location's breakpoint site - for instance when
+  /// Clear this breakpoint location's breakpoint sites - for instance when
   /// disabling the breakpoint.
   llvm::Error ClearBreakpointSite();
 
@@ -200,7 +201,11 @@ public:
   ///     location, \b false otherwise.
   bool IsResolved() const;
 
-  lldb::BreakpointSiteSP GetBreakpointSite() const;
+  /// Get every breakpoint site of this location, one for each address space
+  /// that its section is loaded in.
+  const std::vector<lldb::BreakpointSiteSP> &GetBreakpointSites() const {
+    return m_bp_sites;
+  }
 
   // The next section are generic report functions.
 
@@ -322,7 +327,7 @@ public:
   }
 
 protected:
-  /// Set the breakpoint site for this location to \a bp_site_sp.
+  /// Add \a bp_site_sp to the breakpoint sites of this location.
   ///
   /// \param[in] bp_site_sp
   ///      The breakpoint site we are setting for this location.
@@ -331,6 +336,9 @@ protected:
   ///     \b true if we were successful at setting the breakpoint site,
   ///     \b false otherwise.
   bool SetBreakpointSite(lldb::BreakpointSiteSP &bp_site_sp);
+
+  /// Take \a bp_site_sp away from the breakpoint sites of this location.
+  void RemoveBreakpointSite(const lldb::BreakpointSiteSP &bp_site_sp);
 
   void DecrementIgnoreCount();
 
@@ -417,8 +425,9 @@ private:
   ///< Breakpoint options pointer, nullptr if we're using our breakpoint's
   /// options.
   std::unique_ptr<BreakpointOptions> m_options_up;
-  ///< Our breakpoint site (it may be shared by more than one location.)
-  lldb::BreakpointSiteSP m_bp_site_sp;
+  ///< Our breakpoint sites, one for each address space that the section is
+  /// loaded in (a site may be shared by more than one location.)
+  std::vector<lldb::BreakpointSiteSP> m_bp_sites;
   ///< The compiled expression to use in testing our condition.
   lldb::UserExpressionSP m_user_expression_sp;
   ///< The expression parsed by Data Inspection Language (DIL).

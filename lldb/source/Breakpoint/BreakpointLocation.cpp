@@ -30,6 +30,7 @@
 #include "lldb/ValueObject/DILLexer.h"
 #include "lldb/ValueObject/DILParser.h"
 #include "lldb/ValueObject/ValueObject.h"
+#include "llvm/ADT/STLExtras.h"
 
 using namespace lldb;
 using namespace lldb_private;
@@ -549,38 +550,79 @@ void BreakpointLocation::UndoBumpHitCount() {
   }
 }
 
-bool BreakpointLocation::IsResolved() const {
-
-  bool has_site = m_bp_site_sp.get() != nullptr;
-  // Facade locations are currently always considered resolved.
-  return has_site || IsFacade();
+static bool HasOnlyHardwareSites(const std::vector<BreakpointSiteSP> &sites) {
+  return !sites.empty() &&
+         llvm::all_of(sites, [](const BreakpointSiteSP &bp_site_sp) {
+           return bp_site_sp->IsHardware();
+         });
 }
 
-lldb::BreakpointSiteSP BreakpointLocation::GetBreakpointSite() const {
-  return m_bp_site_sp;
+bool BreakpointLocation::IsResolved() const {
+
+  bool has_site = !m_bp_sites.empty();
+  // Facade locations are currently always considered resolved.
+  return has_site || IsFacade();
 }
 
 llvm::Error BreakpointLocation::ResolveBreakpointSite() {
   // This might be a facade location, which doesn't have an address.
   // In that case, don't attempt to make a site.
-  if (m_bp_site_sp || IsFacade())
+  if (IsFacade())
     return llvm::Error::success();
 
   // A disabled location must not own a site.
   if (!IsEnabled())
     return llvm::Error::success();
 
+  // An indirect location's site address comes from calling the symbol's
+  // resolver function in the process. Recomputing the addresses below would
+  // call it again on every module load, so keep the site it already has.
+  if (!m_bp_sites.empty() && IsIndirect())
+    return llvm::Error::success();
+
   Process *process = m_owner.GetTarget().GetProcessSP().get();
   if (process == nullptr)
     return llvm::createStringError("no process");
 
-  lldb::break_id_t new_id =
-      process->CreateBreakpointSite(shared_from_this(), m_owner.IsHardware());
-
-  if (new_id == LLDB_INVALID_BREAK_ID)
+  const std::vector<ProcessAddress> load_addrs =
+      process->GetBreakpointSiteAddresses(*this);
+  if (load_addrs.empty()) {
+    // The section is not loaded in any address space. A location that has no
+    // site yet stays unresolved. One that has sites keeps them: they are
+    // cleared by Breakpoint::ModulesChanged when the module is unloaded, as
+    // they were before a location could have more than one.
+    if (!m_bp_sites.empty())
+      return llvm::Error::success();
     return llvm::createStringError(
         llvm::formatv("Failed to add breakpoint site at {0:x}",
                       m_address.GetOpcodeLoadAddress(&m_owner.GetTarget())));
+  }
+
+  // Take away the sites in the address spaces that the section is no longer
+  // loaded in.
+  const std::vector<BreakpointSiteSP> bp_sites = m_bp_sites;
+  for (const BreakpointSiteSP &bp_site_sp : bp_sites)
+    if (!llvm::is_contained(load_addrs, bp_site_sp->GetProcessAddress()))
+      RemoveBreakpointSite(bp_site_sp);
+
+  // Add a site in the address spaces that have none yet.
+  std::vector<ProcessAddress> failed_addrs;
+  for (const ProcessAddress &load_addr : load_addrs) {
+    if (llvm::any_of(m_bp_sites, [&](const BreakpointSiteSP &bp_site_sp) {
+          return bp_site_sp->GetProcessAddress() == load_addr;
+        }))
+      continue;
+    if (process->CreateBreakpointSite(shared_from_this(), load_addr,
+                                      m_owner.IsHardware()) ==
+        LLDB_INVALID_BREAK_ID)
+      failed_addrs.push_back(load_addr);
+  }
+
+  if (!failed_addrs.empty())
+    return llvm::createStringError(llvm::formatv(
+        "Failed to add breakpoint site{0} at {1}",
+        failed_addrs.size() == 1 ? "" : "s",
+        llvm::make_range(failed_addrs.begin(), failed_addrs.end())));
 
   if (!IsResolved())
     return llvm::createStringError(
@@ -590,29 +632,41 @@ llvm::Error BreakpointLocation::ResolveBreakpointSite() {
 }
 
 bool BreakpointLocation::SetBreakpointSite(BreakpointSiteSP &bp_site_sp) {
-  m_bp_site_sp = bp_site_sp;
-  SendBreakpointLocationChangedEvent(eBreakpointEventTypeLocationsResolved);
+  if (llvm::is_contained(m_bp_sites, bp_site_sp))
+    return true;
+  // The location is resolved once it has its first site.
+  const bool was_resolved = !m_bp_sites.empty();
+  m_bp_sites.push_back(bp_site_sp);
+  if (!was_resolved)
+    SendBreakpointLocationChangedEvent(eBreakpointEventTypeLocationsResolved);
   return true;
 }
 
+void BreakpointLocation::RemoveBreakpointSite(
+    const BreakpointSiteSP &bp_site_sp) {
+  // If the process exists, get it to remove the owner, it will remove the
+  // physical implementation of the breakpoint as well if there are no more
+  // owners.  Otherwise just remove this owner.
+  BreakpointSiteSP site_sp = bp_site_sp;
+  if (ProcessSP process_sp = m_owner.GetTarget().GetProcessSP())
+    process_sp->RemoveConstituentFromBreakpointSite(GetBreakpoint().GetID(),
+                                                    GetID(), site_sp);
+  else
+    site_sp->RemoveConstituent(GetBreakpoint().GetID(), GetID());
+  llvm::erase(m_bp_sites, site_sp);
+}
+
 llvm::Error BreakpointLocation::ClearBreakpointSite() {
-  if (!m_bp_site_sp) {
+  if (m_bp_sites.empty()) {
     // This might be a Facade Location, which don't have sites or addresses
     if (IsFacade())
       return llvm::Error::success();
     return llvm::createStringError("no breakpoint site to clear");
   }
 
-  // If the process exists, get it to remove the owner, it will remove the
-  // physical implementation of the breakpoint as well if there are no more
-  // owners.  Otherwise just remove this owner.
-  if (ProcessSP process_sp = m_owner.GetTarget().GetProcessSP())
-    process_sp->RemoveConstituentFromBreakpointSite(GetBreakpoint().GetID(),
-                                                    GetID(), m_bp_site_sp);
-  else
-    m_bp_site_sp->RemoveConstituent(GetBreakpoint().GetID(), GetID());
-
-  m_bp_site_sp.reset();
+  const std::vector<BreakpointSiteSP> bp_sites = m_bp_sites;
+  for (const BreakpointSiteSP &bp_site_sp : bp_sites)
+    RemoveBreakpointSite(bp_site_sp);
   return llvm::Error::success();
 }
 
@@ -745,21 +799,24 @@ void BreakpointLocation::GetDescription(Stream *s,
       m_address.Dump(s, exe_scope, Address::DumpStyleLoadAddress,
                      Address::DumpStyleModuleWithFileAddress);
 
-    if (IsIndirect() && m_bp_site_sp) {
-      Address resolved_address;
-      resolved_address.SetLoadAddress(m_bp_site_sp->GetProcessAddress(),
-                                      target);
-      const Symbol *resolved_symbol =
-          resolved_address.CalculateSymbolContextSymbol();
-      if (resolved_symbol) {
-        if (level == eDescriptionLevelFull || level == eDescriptionLevelInitial)
-          s->PutCString(", ");
-        else if (level == lldb::eDescriptionLevelVerbose) {
-          s->EOL();
-          s->Indent();
+    if (IsIndirect()) {
+      for (const BreakpointSiteSP &bp_site_sp : m_bp_sites) {
+        Address resolved_address;
+        resolved_address.SetLoadAddress(bp_site_sp->GetProcessAddress(),
+                                        target);
+        const Symbol *resolved_symbol =
+            resolved_address.CalculateSymbolContextSymbol();
+        if (resolved_symbol) {
+          if (level == eDescriptionLevelFull ||
+              level == eDescriptionLevelInitial)
+            s->PutCString(", ");
+          else if (level == lldb::eDescriptionLevelVerbose) {
+            s->EOL();
+            s->Indent();
+          }
+          s->Printf("indirect target = %s",
+                    resolved_symbol->GetName().GetCString());
         }
-        s->Printf("indirect target = %s",
-                  resolved_symbol->GetName().GetCString());
       }
     }
   }
@@ -770,8 +827,7 @@ void BreakpointLocation::GetDescription(Stream *s,
   bool is_resolved = is_scripted_desc || IsResolved();
   // A scripted breakpoint might be resolved but not have a site.  Be sure to
   // check for that.
-  bool is_hardware = !is_scripted_desc && IsResolved() && m_bp_site_sp &&
-                     m_bp_site_sp->IsHardware();
+  bool is_hardware = !is_scripted_desc && HasOnlyHardwareSites(m_bp_sites);
 
   if (level == lldb::eDescriptionLevelVerbose) {
     s->EOL();
@@ -801,8 +857,7 @@ void BreakpointLocation::Dump(Stream *s) const {
   if (s == nullptr)
     return;
 
-  bool is_resolved = IsResolved();
-  bool is_hardware = is_resolved && m_bp_site_sp->IsHardware();
+  bool is_hardware = HasOnlyHardwareSites(m_bp_sites);
 
   lldb::tid_t tid = GetOptionsSpecifyingKind(BreakpointOptions::eThreadSpec)
                         .GetThreadSpecNoCreate()

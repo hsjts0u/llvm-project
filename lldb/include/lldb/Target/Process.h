@@ -2395,7 +2395,16 @@ public:
 
   Status ClearBreakpointSiteByID(lldb::user_id_t break_id);
 
+  /// Get the addresses at which \a owner needs a breakpoint site: the load
+  /// address of its address in each address space that its section is loaded
+  /// in. Empty if the address is not loaded.
+  std::vector<ProcessAddress>
+  GetBreakpointSiteAddresses(BreakpointLocation &owner);
+
+  /// Give \a owner the breakpoint site at \a load_addr, one of the addresses
+  /// of GetBreakpointSiteAddresses. The site is created if there is none yet.
   lldb::break_id_t CreateBreakpointSite(const lldb::BreakpointLocationSP &owner,
+                                        const ProcessAddress &load_addr,
                                         bool use_hardware);
 
   Status DisableBreakpointSiteByID(lldb::user_id_t break_id);

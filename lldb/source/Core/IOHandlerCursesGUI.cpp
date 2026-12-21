@@ -5437,19 +5437,22 @@ public:
                  Address::DumpStyleModuleWithFileAddress);
     details.AppendString(address_stream.GetString());
 
-    BreakpointSiteSP breakpoint_site = breakpoint_location->GetBreakpointSite();
-    if (breakpoint_location->IsIndirect() && breakpoint_site) {
-      Address resolved_address;
-      resolved_address.SetLoadAddress(breakpoint_site->GetProcessAddress(),
-                                      &breakpoint_location->GetTarget());
-      const Symbol *resolved_symbol =
-          resolved_address.CalculateSymbolContextSymbol();
-      if (resolved_symbol) {
-        StreamString indirect_target_stream;
-        indirect_target_stream.PutCString("indirect target = ");
-        indirect_target_stream.PutCString(
-            resolved_symbol->GetName().GetCString());
-        details.AppendString(indirect_target_stream.GetString());
+    const std::vector<BreakpointSiteSP> &breakpoint_sites =
+        breakpoint_location->GetBreakpointSites();
+    if (breakpoint_location->IsIndirect()) {
+      for (const BreakpointSiteSP &breakpoint_site : breakpoint_sites) {
+        Address resolved_address;
+        resolved_address.SetLoadAddress(breakpoint_site->GetProcessAddress(),
+                                        &breakpoint_location->GetTarget());
+        const Symbol *resolved_symbol =
+            resolved_address.CalculateSymbolContextSymbol();
+        if (resolved_symbol) {
+          StreamString indirect_target_stream;
+          indirect_target_stream.PutCString("indirect target = ");
+          indirect_target_stream.PutCString(
+              resolved_symbol->GetName().GetCString());
+          details.AppendString(indirect_target_stream.GetString());
+        }
       }
     }
 
@@ -5458,7 +5461,12 @@ public:
     resolved_stream.Printf("resolved = %s", is_resolved ? "true" : "false");
     details.AppendString(resolved_stream.GetString());
 
-    bool is_hardware = is_resolved && breakpoint_site->IsHardware();
+    bool is_hardware =
+        !breakpoint_sites.empty() &&
+        llvm::all_of(breakpoint_sites,
+                     [](const BreakpointSiteSP &breakpoint_site) {
+                       return breakpoint_site->IsHardware();
+                     });
     StreamString hardware_stream;
     hardware_stream.Printf("hardware = %s", is_hardware ? "true" : "false");
     details.AppendString(hardware_stream.GetString());

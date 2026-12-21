@@ -425,17 +425,18 @@ bool ThreadPlanStepRange::SetNextBranchBreakpoint() {
         BreakpointLocationSP bp_loc =
             m_next_branch_bp_sp->GetLocationAtIndex(0);
         if (log) {
-          lldb::break_id_t bp_site_id = LLDB_INVALID_BREAK_ID;
+          std::string bp_site_ids;
           if (bp_loc) {
-            BreakpointSiteSP bp_site = bp_loc->GetBreakpointSite();
-            if (bp_site) {
-              bp_site_id = bp_site->GetID();
-            }
+            for (const BreakpointSiteSP &bp_site : bp_loc->GetBreakpointSites())
+              bp_site_ids += (bp_site_ids.empty() ? "" : ", ") +
+                             std::to_string(bp_site->GetID());
           }
+          if (bp_site_ids.empty())
+            bp_site_ids = std::to_string(LLDB_INVALID_BREAK_ID);
           LLDB_LOGF(log,
                     "ThreadPlanStepRange::SetNextBranchBreakpoint - Setting "
-                    "breakpoint %d (site %d) to run to address 0x%" PRIx64,
-                    m_next_branch_bp_sp->GetID(), bp_site_id,
+                    "breakpoint %d (site %s) to run to address 0x%" PRIx64,
+                    m_next_branch_bp_sp->GetID(), bp_site_ids.c_str(),
                     run_to_address.GetLoadAddress(&m_process.GetTarget()));
         }
         // The "next branch breakpoint might land on a virtual inlined call
