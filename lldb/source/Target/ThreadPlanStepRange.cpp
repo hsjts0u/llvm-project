@@ -159,7 +159,9 @@ bool ThreadPlanStepRange::InRange() {
                       s.GetData());
           }
         } else if (new_context.line_entry.range.GetBaseAddress()
-                       .GetProcessAddress(&GetTarget()) != pc_load_addr) {
+                       .GetProcessAddress(&GetTarget(),
+                                          pc_load_addr.GetAddressSpace()) !=
+                   pc_load_addr) {
           // Another thing that sometimes happens here is that we step out of
           // one line into the MIDDLE of another line.  So far I mostly see
           // this due to bugs in the debug information. But we probably don't

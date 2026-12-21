@@ -271,15 +271,20 @@ public:
   /// Get the load PC address of the instruction which executes after the call
   /// returns. Returns LLDB_INVALID_ADDRESS iff this is a tail call. \p caller
   /// is the Function containing this call, and \p target is the Target which
-  /// made the call.
-  ProcessAddress GetReturnPCAddress(Function &caller, Target &target) const;
+  /// made the call. \p address_space is the address space of the loaded caller
+  /// that made the call.
+  ProcessAddress GetReturnPCAddress(Function &caller, Target &target,
+                                    lldb::addr_space_t address_space) const;
 
   /// Return an address in the caller. This can either be the address of the
-  /// call instruction, or the address of the instruction after the call.
-  std::pair<AddrType, ProcessAddress> GetCallerAddress(Function &caller,
-                                                       Target &target) const {
+  /// call instruction, or the address of the instruction after the call. \p
+  /// address_space is the address space of the loaded caller that made the
+  /// call.
+  std::pair<AddrType, ProcessAddress>
+  GetCallerAddress(Function &caller, Target &target,
+                   lldb::addr_space_t address_space) const {
     return {caller_address_type,
-            GetLoadAddress(caller_address, caller, target)};
+            GetLoadAddress(caller_address, caller, target, address_space)};
   }
 
   bool IsTailCall() const { return is_tail_call; }
@@ -299,10 +304,12 @@ protected:
   CallEdge(AddrType caller_address_type, lldb::addr_t caller_address,
            bool is_tail_call, CallSiteParameterArray &&parameters);
 
-  /// Helper that finds the load address of \p unresolved_pc, a file address
-  /// which refers to an instruction within \p caller.
+  /// Helper that finds the load address in \p address_space of \p
+  /// unresolved_pc, a file address which refers to an instruction within \p
+  /// caller.
   static ProcessAddress GetLoadAddress(lldb::addr_t unresolved_pc,
-                                       Function &caller, Target &target);
+                                       Function &caller, Target &target,
+                                       lldb::addr_space_t address_space);
 
   /// Find the function containing \p addr.
   static SymbolContext ResolveCallee(const Address &addr);

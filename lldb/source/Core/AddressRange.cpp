@@ -95,7 +95,10 @@ bool AddressRange::ContainsLoadAddress(const Address &addr,
                                        Target *target) const {
   if (addr.GetSection() == m_base_addr.GetSection())
     return (addr.GetOffset() - m_base_addr.GetOffset()) < GetByteSize();
-  return ContainsLoadAddress(addr.GetProcessAddress(target), target);
+  return llvm::any_of(addr.GetProcessAddresses(target),
+                      [&](const ProcessAddress &load_addr) {
+                        return ContainsLoadAddress(load_addr, target);
+                      });
 }
 
 bool AddressRange::ContainsLoadAddress(const ProcessAddress &load_addr,
@@ -104,9 +107,8 @@ bool AddressRange::ContainsLoadAddress(const ProcessAddress &load_addr,
     return false;
 
   const ProcessAddress load_base_addr =
-      GetBaseAddress().GetProcessAddress(target);
-  if (load_base_addr.GetValue() == LLDB_INVALID_ADDRESS ||
-      load_base_addr.GetAddressSpace() != load_addr.GetAddressSpace())
+      GetBaseAddress().GetProcessAddress(target, load_addr.GetAddressSpace());
+  if (load_base_addr.GetValue() == LLDB_INVALID_ADDRESS)
     return false;
 
   if (load_base_addr.GetValue() <= load_addr.GetValue())

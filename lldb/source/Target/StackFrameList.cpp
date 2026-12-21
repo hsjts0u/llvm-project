@@ -275,9 +275,10 @@ static void FindInterveningFrames(Function &begin, Function &end,
   // Find a non-tail calling edge with the correct return PC.
   if (log)
     for (const auto &edge : begin.GetCallEdges())
-      LLDB_LOG_VERBOSE(log,
-                       "FindInterveningFrames: found call with retn-PC = {0:x}",
-                       edge->GetReturnPCAddress(begin, target).GetValue());
+      LLDB_LOG_VERBOSE(
+          log, "FindInterveningFrames: found call with retn-PC = {0:x}",
+          edge->GetReturnPCAddress(begin, target, return_pc.GetAddressSpace())
+              .GetValue());
   CallEdge *first_edge = begin.GetCallEdgeForReturnAddress(return_pc, target);
   if (!first_edge) {
     LLDB_LOG_VERBOSE(log,
@@ -310,11 +311,13 @@ static void FindInterveningFrames(Function &begin, Function &end,
     Function *end;
     ModuleList &images;
     Target &target;
+    lldb::addr_space_t address_space;
     ExecutionContext &context;
 
     DFS(Function *end, ModuleList &images, Target &target,
-        ExecutionContext &context)
-        : end(end), images(images), target(target), context(context) {}
+        lldb::addr_space_t address_space, ExecutionContext &context)
+        : end(end), images(images), target(target),
+          address_space(address_space), context(context) {}
 
     void search(CallEdge &first_edge, const SymbolContext &first_callee,
                 CallSequence &path) {
@@ -350,7 +353,7 @@ static void FindInterveningFrames(Function &begin, Function &end,
           continue;
 
         std::tie(active_path.back().address_type, active_path.back().address) =
-            edge->GetCallerAddress(*callee.function, target);
+            edge->GetCallerAddress(*callee.function, target, address_space);
 
         dfs(*edge, next_callee);
         if (ambiguous)
@@ -360,7 +363,8 @@ static void FindInterveningFrames(Function &begin, Function &end,
     }
   };
 
-  DFS(&end, images, target, exe_ctx).search(*first_edge, first_callee, path);
+  DFS(&end, images, target, return_pc.GetAddressSpace(), exe_ctx)
+      .search(*first_edge, first_callee, path);
 }
 
 /// Given that \p next_frame will be appended to the frame list, synthesize

@@ -2548,6 +2548,38 @@ TEST_F(MemoryTest, TestResolveAndCompareInAddressSpace) {
             0);
 }
 
+// Test that an address range holds a load address of each address space that
+// its section is loaded in.
+TEST_F(MemoryTest, TestAddressRangeInTwoAddressSpaces) {
+  AddressSpaceTestTarget test;
+  ASSERT_TRUE(test.process_sp);
+  Target *target = test.target_sp.get();
+
+  // The section is loaded in the other address space first.
+  const ProcessAddress default_load_addr = 0x8000;
+  ASSERT_TRUE(
+      target->SetSectionLoadAddress(test.section_sp, default_load_addr));
+
+  const AddressRange range(Address(test.section_sp, 0x10), 0x100);
+  EXPECT_TRUE(range.ContainsLoadAddress(test.load_addr + 0x20, target));
+  EXPECT_TRUE(range.ContainsLoadAddress(default_load_addr + 0x20, target));
+  EXPECT_FALSE(range.ContainsLoadAddress(test.load_addr, target));
+  EXPECT_FALSE(range.ContainsLoadAddress(default_load_addr, target));
+  // The section is not loaded in this address space.
+  EXPECT_FALSE(range.ContainsLoadAddress(
+      ProcessAddress(default_load_addr.GetValue() + 0x20, 2), target));
+
+  // An address of the section is in the range or not in every address space.
+  EXPECT_TRUE(
+      range.ContainsLoadAddress(Address(test.section_sp, 0x20), target));
+  EXPECT_FALSE(range.ContainsLoadAddress(Address(test.section_sp, 0), target));
+  // An address without a section is one of the default address space.
+  EXPECT_TRUE(range.ContainsLoadAddress(
+      Address(default_load_addr.GetValue() + 0x20), target));
+  EXPECT_FALSE(range.ContainsLoadAddress(
+      Address(test.load_addr.GetValue() + 0x20), target));
+}
+
 // Test that a breakpoint site is kept by address space and address.
 TEST_F(MemoryTest, TestBreakpointSiteInAddressSpace) {
   AddressSpaceTestTarget test;

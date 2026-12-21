@@ -257,11 +257,11 @@ bool ThreadPlanStepInRange::ShouldStop(Event *event_ptr) {
         // the entry point can still be inside the prologue. What says the
         // prologue has yet to run is the pc being below its end.
         if (bytes_to_skip != 0) {
-          const ProcessAddress prologue_end =
-              func_start_address.GetProcessAddress(&GetTarget()) +
-              bytes_to_skip;
-          if (curr_addr.GetAddressSpace() != prologue_end.GetAddressSpace() ||
-              curr_addr.GetValue() >= prologue_end.GetValue())
+          const ProcessAddress func_start =
+              func_start_address.GetProcessAddress(&GetTarget(),
+                                                   curr_addr.GetAddressSpace());
+          if (func_start.GetValue() == LLDB_INVALID_ADDRESS ||
+              curr_addr.GetValue() >= func_start.GetValue() + bytes_to_skip)
             bytes_to_skip = 0;
         }
 

@@ -303,9 +303,9 @@ bool ThreadPlanStepOverRange::ShouldStop(Event *event_ptr) {
                               ->GetRegisterContext()
                               ->GetPCProcessAddress();
                       const ProcessAddress next_line_pc =
-                          next_line_address.GetProcessAddress(&GetTarget());
-                      if (next_line_pc.GetAddressSpace() !=
-                          cur_pc.GetAddressSpace())
+                          next_line_address.GetProcessAddress(
+                              &GetTarget(), cur_pc.GetAddressSpace());
+                      if (next_line_pc.GetValue() == LLDB_INVALID_ADDRESS)
                         break;
                       // An address without a section cannot say which address
                       // space it is in, so resolve a pc outside the default
