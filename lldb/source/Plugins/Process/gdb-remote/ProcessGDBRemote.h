@@ -233,6 +233,10 @@ public:
 
   llvm::Expected<LoadedModuleInfoList> GetLoadedModuleList() override;
 
+  /// Get the libraries of the reply to "jDynamicLoaderLibraryInfo". The list
+  /// has a library once for each address space that it is loaded in.
+  llvm::Expected<LoadedModuleInfoList> GetLoadedModuleListFromLibraryInfo();
+
   Status GetFileLoadAddress(const FileSpec &file, bool &is_loaded,
                             lldb::addr_t &load_addr) override;
 
@@ -530,7 +534,7 @@ protected:
 
   lldb::ModuleSP LoadModuleAtAddress(const FileSpec &file,
                                      lldb::addr_t link_map,
-                                     lldb::addr_t base_addr,
+                                     const ProcessAddress &base_addr,
                                      bool value_is_offset);
 
   Status UpdateAutomaticSignalFiltering() override;

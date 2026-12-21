@@ -6405,7 +6405,108 @@ llvm::Error ProcessGDBRemote::GetGDBServerRegisterInfo(ArchSpec &arch_to_use) {
                    "the debug server did not describe any registers");
 }
 
+namespace {
+/// Where the reply to jDynamicLoaderLibraryInfo has a library: at a load
+/// address, or at a slide from the addresses of its object file. It is in the
+/// default address space unless the reply names another one.
+struct LibraryInfoAddress {
+  std::optional<lldb::addr_t> load_address;
+  std::optional<lldb::addr_t> slide;
+  lldb::addr_space_t address_space = LLDB_DEFAULT_ADDRESS_SPACE_ID;
+
+  /// A reply gives one of the two.
+  bool IsValid() const { return load_address.has_value() != slide.has_value(); }
+
+  bool IsSlide() const { return slide.has_value(); }
+
+  ProcessAddress GetProcessAddress() const {
+    return ProcessAddress(slide ? *slide : *load_address, address_space);
+  }
+};
+
+/// A library of the reply to jDynamicLoaderLibraryInfo, in one of the address
+/// spaces that it is loaded in.
+struct LibraryInfo {
+  std::string pathname;
+  LibraryInfoAddress address;
+};
+
+struct LibraryInfos {
+  std::vector<LibraryInfo> library_infos;
+};
+
+bool MapAddress(llvm::json::ObjectMapper &o, LibraryInfoAddress &address) {
+  return o.mapOptional("load_address", address.load_address) &&
+         o.mapOptional("slide", address.slide) &&
+         o.mapOptional("address_space", address.address_space);
+}
+
+bool fromJSON(const llvm::json::Value &value, LibraryInfo &library,
+              llvm::json::Path path) {
+  llvm::json::ObjectMapper o(value, path);
+  if (!o || !o.map("pathname", library.pathname) ||
+      !MapAddress(o, library.address))
+    return false;
+  if (!library.address.IsValid()) {
+    path.report("expected one of load_address and slide");
+    return false;
+  }
+  return true;
+}
+
+bool fromJSON(const llvm::json::Value &value, LibraryInfos &infos,
+              llvm::json::Path path) {
+  llvm::json::ObjectMapper o(value, path);
+  return o && o.map("library_infos", infos.library_infos);
+}
+} // namespace
+
+llvm::Expected<LoadedModuleInfoList>
+ProcessGDBRemote::GetLoadedModuleListFromLibraryInfo() {
+  llvm::Expected<llvm::json::Value> reply =
+      m_gdb_comm.GetDynamicLoaderLibraryInfo();
+  if (!reply)
+    return reply.takeError();
+  // A reply with a library that lacks a key, or that has a key of another
+  // type, loads nothing.
+  LibraryInfos infos;
+  llvm::json::Path::Root root("jDynamicLoaderLibraryInfo");
+  if (!fromJSON(*reply, infos, root))
+    return root.getError();
+
+  // The reply has a library once for each address space that it is loaded in.
+  LoadedModuleInfoList list;
+  for (const LibraryInfo &library : infos.library_infos) {
+    const ProcessAddress base = library.address.GetProcessAddress();
+    LoadedModuleInfoList::LoadedModuleInfo module;
+    module.set_name(library.pathname);
+    module.set_base(base.GetValue());
+    module.set_base_address_space(base.GetAddressSpace());
+    module.set_base_is_offset(library.address.IsSlide());
+    list.add(module);
+  }
+  return list;
+}
+
+/// Unload the sections of \a module from the address spaces that it is
+/// loaded in other than \a address_spaces.
+static void UnloadModuleFromOtherAddressSpaces(
+    Target &target, Module &module,
+    llvm::ArrayRef<addr_space_t> address_spaces) {
+  SectionList *sections = module.GetSectionList();
+  if (!sections)
+    return;
+  for (const SectionSP &section_sp : *sections)
+    for (const ProcessAddress &load_addr :
+         target.GetSectionLoadAddresses(section_sp))
+      if (!llvm::is_contained(address_spaces, load_addr.GetAddressSpace()))
+        target.SetSectionUnloaded(section_sp, load_addr);
+}
+
 llvm::Expected<LoadedModuleInfoList> ProcessGDBRemote::GetLoadedModuleList() {
+  if (m_gdb_comm.GetDynamicLoaderLibraryInfoSupported())
+    return GetLoadedModuleListFromLibraryInfo();
+
   Log *log = GetLog(LLDBLog::Process);
   LLDB_LOGF(log, "ProcessGDBRemote::%s", __FUNCTION__);
 
@@ -6563,10 +6664,9 @@ llvm::Expected<LoadedModuleInfoList> ProcessGDBRemote::GetLoadedModuleList() {
   }
 }
 
-lldb::ModuleSP ProcessGDBRemote::LoadModuleAtAddress(const FileSpec &file,
-                                                     lldb::addr_t link_map,
-                                                     lldb::addr_t base_addr,
-                                                     bool value_is_offset) {
+lldb::ModuleSP ProcessGDBRemote::LoadModuleAtAddress(
+    const FileSpec &file, lldb::addr_t link_map,
+    const ProcessAddress &base_addr, bool value_is_offset) {
   DynamicLoader *loader = GetDynamicLoader();
   if (!loader)
     return nullptr;
@@ -6586,8 +6686,15 @@ llvm::Error ProcessGDBRemote::LoadModules() {
   if (!module_list)
     return module_list.takeError();
 
+  // A library can be in an address space that the process did not have before.
+  UpdateAddressSpaces();
+
   // get a list of all the modules
   ModuleList new_modules;
+  // The address spaces that the list has each module in. A module is listed
+  // once for each address space that it is loaded in.
+  llvm::DenseMap<Module *, llvm::SmallVector<addr_space_t, 1>>
+      module_address_spaces;
 
   for (LoadedModuleInfoList::LoadedModuleInfo &modInfo : module_list->m_list) {
     std::string mod_name;
@@ -6607,14 +6714,30 @@ llvm::Error ProcessGDBRemote::LoadModules() {
 
     FileSpec file(mod_name);
     FileSystem::Instance().Resolve(file);
-    lldb::ModuleSP module_sp =
-        LoadModuleAtAddress(file, link_map, mod_base, mod_base_is_offset);
+    lldb::ModuleSP module_sp = LoadModuleAtAddress(
+        file, link_map,
+        ProcessAddress(mod_base, modInfo.get_base_address_space()),
+        mod_base_is_offset);
 
-    if (module_sp.get())
-      new_modules.Append(module_sp);
+    if (module_sp.get()) {
+      new_modules.AppendIfNeeded(module_sp);
+      module_address_spaces[module_sp.get()].push_back(
+          modInfo.get_base_address_space());
+    }
   }
 
-  if (new_modules.GetSize() > 0) {
+  // A module that the list no longer has in an address space is unloaded
+  // there, and stays loaded in the address spaces that the list has it in.
+  // Only jDynamicLoaderLibraryInfo names the address spaces of a module.
+  if (m_gdb_comm.GetDynamicLoaderLibraryInfoSupported())
+    for (const auto &[module, address_spaces] : module_address_spaces)
+      UnloadModuleFromOtherAddressSpaces(GetTarget(), *module, address_spaces);
+
+  // A list without libraries can be one that the server could not make, so
+  // it unloads nothing. The reply to jDynamicLoaderLibraryInfo is a list, even
+  // when the process has unloaded its last library.
+  if (new_modules.GetSize() > 0 ||
+      m_gdb_comm.GetDynamicLoaderLibraryInfoSupported()) {
     ModuleList removed_modules;
     Target &target = GetTarget();
     ModuleList &loaded_modules = m_process->GetTarget().GetImages();

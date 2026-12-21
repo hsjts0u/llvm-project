@@ -243,6 +243,73 @@ On macOS 10.12, iOS 10, tvOS 10, watchOS 3 and newer: High.  If this packet is a
 lldb will not know anything about shared libraries in the inferior, or where the main
 executable loaded.
 
+## jDynamicLoaderLibraryInfo
+
+Ask the server for the libraries of the process and where each one is loaded.
+Unlike the `qXfer:libraries:read` document, the response can name the address
+space that a library is loaded in, and can have a library in more than one
+address space.
+
+A server advertises `jDynamicLoaderLibraryInfo+` in its `qSupported` response
+when it has this packet. lldb then reads the libraries with it and not with
+`qXfer:libraries:read`, when a stop reply has the `library` key. It reads
+`jAddressSpacesInfo` again with them, because a new library can come with a new
+address space.
+
+A server must keep reporting an address space for as long as the process has
+something in it: a library that is loaded there, or a breakpoint or a
+watchpoint that lldb set there. lldb does not unload a library or remove a
+breakpoint or a watchpoint when its address space is no longer reported; its
+next packet that names the address space fails.
+
+The response is a JSON dictionary:
+```
+    {"library_infos": [
+      {"pathname": "/tmp/kernel.elf", "load_address": 4096, "address_space": 8},
+      {"pathname": "/tmp/kernel.elf", "load_address": 12288, "address_space": 4},
+      {"pathname": "/tmp/kernel.elf", "load_address": 12288, "address_space": 5}]}
+```
+
+Each entry is a library in one address space, with the following keys:
+
+* `pathname`: the path of the object file of the library.
+* `load_address`: the address in that address space of the base address of
+  the object file. For an ELF file that is the address of its first `PT_LOAD`
+  segment, or of its first `SHF_ALLOC` section if it is a relocatable file.
+* `slide`: the difference between the address at which the library is loaded
+  in that address space and the address that its object file has for it, modulo
+  2^64. Every section of the library is loaded at its address in the object
+  file plus the slide. A server that knows where it placed a library, but not
+  the layout of its object file, can report this without reading the file.
+* `address_space` (optional): the id of the address space of `load_address` or
+  of the addresses that `slide` gives, as `jAddressSpacesInfo` reports it.
+  Without it, they are in the default address space.
+
+An entry has either `load_address` or `slide`. lldb loads no library from a
+response with an entry that has both or neither.
+
+A process that has a library in several address spaces, such as nodes that each
+hold a copy of the library in memory of their own, lists it once for each of
+them. lldb then has one load address for each section of the library in each
+address space. An address of any copy is an address of the library, and the
+load address of a symbol depends on the address space that it is asked for:
+
+* A code pointer of a thread, such as its pc or a return address, is in the
+  address space that lists the thread (see the `threads` key of
+  `jAddressSpacesInfo`), so it is code of the copy that this address space has.
+* lldb sets a breakpoint in each copy of a library, with one breakpoint packet
+  for each address space that has the library, at the address of the copy
+  there. A server puts a breakpoint in the address space that the packet names
+  only, and reports a thread that stops there with the pc of the thread.
+* A library that a later response no longer has in an address space is
+  unloaded from that address space only, and lldb removes the breakpoints that
+  it set in that copy. A response with no libraries unloads them all, other
+  than the main executable.
+
+**Priority To Implement:** Only needed for a process that loads libraries in
+another address space than the default one, or that has a library in more than
+one address space.
+
 ## jGetSharedCacheInfo
 
 This packet asks the remote debug stub to send the details about the inferior's
