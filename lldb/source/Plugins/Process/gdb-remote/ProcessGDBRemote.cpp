@@ -1025,7 +1025,7 @@ Status ProcessGDBRemote::ConnectToDebugserver(llvm::StringRef connect_url) {
   m_gdb_comm.EnableErrorStringInPacket();
 
   // Empty unless the server advertised "address-spaces+" in qSupported.
-  m_address_spaces = m_gdb_comm.GetAddressSpaces();
+  UpdateAddressSpaces();
 
   // First dispatch any commands from the platform:
   auto handle_cmds = [&] (const Args &args) ->  void {
@@ -3664,6 +3664,16 @@ size_t ProcessGDBRemote::PutSTDIN(const char *src, size_t src_len,
     m_gdb_comm.SendStdinNotification(src, src_len, GetInterruptTimeout());
   }
   return 0;
+}
+
+void ProcessGDBRemote::UpdateAddressSpaces() {
+  llvm::Expected<std::vector<AddressSpaceInfo>> address_spaces =
+      m_gdb_comm.GetAddressSpaces();
+  if (address_spaces)
+    m_address_spaces = std::move(*address_spaces);
+  else
+    LLDB_LOG_ERROR(GetLog(GDBRLog::Process), address_spaces.takeError(),
+                   "keeping the address spaces of the process: {0}");
 }
 
 llvm::Expected<std::string>

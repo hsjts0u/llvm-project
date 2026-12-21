@@ -288,6 +288,10 @@ protected:
   llvm::Expected<std::string>
   GetAddressSpaceSuffix(const ProcessAddress &process_addr);
 
+  /// Read the address spaces of the process from the server. Keeps the ones
+  /// that the process has if the server fails to list them.
+  void UpdateAddressSpaces();
+
   /// Find the watchpoint resource at the address \a addr of the address space
   /// \a address_space that a stop reply of the thread \a tid names. A resource
   /// in a thread specific address space is only the one of its own thread.
