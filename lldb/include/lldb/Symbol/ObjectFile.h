@@ -386,11 +386,12 @@ public:
   }
 
   /// Sets the load address for an entire module, assuming a rigid slide of
-  /// sections, if possible in the implementation.
+  /// sections, if possible in the implementation. The sections are loaded in
+  /// the address space of \a value.
   ///
   /// \return
   ///     Returns true iff any section's load address changed.
-  virtual bool SetLoadAddress(Target &target, lldb::addr_t value,
+  virtual bool SetLoadAddress(Target &target, const ProcessAddress &value,
                               bool value_is_offset) {
     return false;
   }

@@ -206,10 +206,13 @@ ModuleSP DynamicLoaderHexagonDYLD::GetTargetExecutable() {
 // AD: Needs to be updated?
 Status DynamicLoaderHexagonDYLD::CanLoadImage() { return Status(); }
 
-void DynamicLoaderHexagonDYLD::UpdateLoadedSections(ModuleSP module,
-                                                    addr_t link_map_addr,
-                                                    addr_t base_addr,
-                                                    bool base_addr_is_offset) {
+void DynamicLoaderHexagonDYLD::UpdateLoadedSections(
+    ModuleSP module, addr_t link_map_addr,
+    const ProcessAddress &process_base_addr, bool base_addr_is_offset) {
+  // This loads the sections one by one, in the default address space.
+  if (!process_base_addr.IsInDefaultAddressSpace())
+    return;
+  const addr_t base_addr = process_base_addr.GetValue();
   Target &target = m_process->GetTarget();
   const SectionList *sections = GetSectionListFromModule(module);
 

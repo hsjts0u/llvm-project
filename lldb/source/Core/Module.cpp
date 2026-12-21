@@ -1525,7 +1525,7 @@ bool Module::SetArchitecture(const ArchSpec &new_arch) {
   return m_arch.IsCompatibleMatch(new_arch);
 }
 
-bool Module::SetLoadAddress(Target &target, lldb::addr_t value,
+bool Module::SetLoadAddress(Target &target, const ProcessAddress &value,
                             bool value_is_offset, bool &changed) {
   // Acquire the module mutex so that any re-entrant calls in
   // ObjectFile::SetLoadAddress already own the recurisve mutex before

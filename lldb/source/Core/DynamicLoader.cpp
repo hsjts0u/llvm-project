@@ -114,13 +114,13 @@ ModuleSP DynamicLoader::GetTargetExecutable() {
 }
 
 void DynamicLoader::UpdateLoadedSections(ModuleSP module, addr_t link_map_addr,
-                                         addr_t base_addr,
+                                         const ProcessAddress &base_addr,
                                          bool base_addr_is_offset) {
   UpdateLoadedSectionsCommon(module, base_addr, base_addr_is_offset);
 }
 
 void DynamicLoader::UpdateLoadedSectionsCommon(ModuleSP module,
-                                               addr_t base_addr,
+                                               const ProcessAddress &base_addr,
                                                bool base_addr_is_offset) {
   bool changed;
   module->SetLoadAddress(m_process->GetTarget(), base_addr, base_addr_is_offset,
@@ -174,17 +174,18 @@ ModuleSP DynamicLoader::FindModuleViaTarget(const ModuleSpec &spec) {
 
 ModuleSP DynamicLoader::LoadModuleAtAddress(const FileSpec &file,
                                             addr_t link_map_addr,
-                                            addr_t base_addr,
+                                            const ProcessAddress &base_addr,
                                             bool base_addr_is_offset) {
   Target &target = m_process->GetTarget();
   ModuleSpec module_spec(file, target.GetArchitecture());
-  module_spec.SetLoadAddress(base_addr);
+  module_spec.SetLoadAddress(base_addr.GetValue());
   ModuleSP module_sp = FindModuleViaTarget(module_spec);
   // We have a core file, try to load the image from memory if we didn't find
   // the module.
-  if (!module_sp && !m_process->IsLiveDebugSession()) {
+  if (!module_sp && !m_process->IsLiveDebugSession() &&
+      base_addr.IsInDefaultAddressSpace()) {
     llvm::Expected<ModuleSP> memory_module_sp_or_err =
-        m_process->ReadModuleFromMemory(file, base_addr);
+        m_process->ReadModuleFromMemory(file, base_addr.GetValue());
     if (auto err = memory_module_sp_or_err.takeError())
       LLDB_LOG_ERROR(GetLog(LLDBLog::DynamicLoader), std::move(err),
                      "Failed to read module from memory: {0}");

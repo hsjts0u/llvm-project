@@ -5191,8 +5191,10 @@ lldb::addr_t ObjectFileMachO::CalculateSectionLoadAddressForMemoryImage(
   return LLDB_INVALID_ADDRESS;
 }
 
-bool ObjectFileMachO::SetLoadAddress(Target &target, lldb::addr_t value,
+bool ObjectFileMachO::SetLoadAddress(Target &target,
+                                     const ProcessAddress &process_value,
                                      bool value_is_offset) {
+  lldb::addr_t value = process_value.GetValue();
   Log *log(GetLog(LLDBLog::DynamicLoader));
   ModuleSP module_sp = GetModule();
   if (!module_sp)
@@ -5230,9 +5232,11 @@ bool ObjectFileMachO::SetLoadAddress(Target &target, lldb::addr_t value,
             log,
             "ObjectFileMachO::SetLoadAddress segment '{0}' load addr is {1:x}",
             section_sp->GetName(), section_sp->GetFileAddress() + value);
-        if (target.SetSectionLoadAddress(section_sp,
-                                         section_sp->GetFileAddress() + value,
-                                         warn_multiple))
+        if (target.SetSectionLoadAddress(
+                section_sp,
+                ProcessAddress(section_sp->GetFileAddress() + value,
+                               process_value.GetAddressSpace()),
+                warn_multiple))
           ++num_loaded_sections;
       }
     }
@@ -5253,8 +5257,11 @@ bool ObjectFileMachO::SetLoadAddress(Target &target, lldb::addr_t value,
                    "ObjectFileMachO::SetLoadAddress segment '{0}' load addr is "
                    "{1:x}",
                    section_sp->GetName(), section_load_addr);
-          if (target.SetSectionLoadAddress(section_sp, section_load_addr,
-                                           warn_multiple))
+          if (target.SetSectionLoadAddress(
+                  section_sp,
+                  ProcessAddress(section_load_addr,
+                                 process_value.GetAddressSpace()),
+                  warn_multiple))
             ++num_loaded_sections;
         }
       }

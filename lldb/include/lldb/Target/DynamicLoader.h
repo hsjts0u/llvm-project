@@ -223,7 +223,7 @@ public:
   /// so it is necessary to call Target::ModulesDidLoad afterwards.
   virtual lldb::ModuleSP LoadModuleAtAddress(const lldb_private::FileSpec &file,
                                              lldb::addr_t link_map_addr,
-                                             lldb::addr_t base_addr,
+                                             const ProcessAddress &base_addr,
                                              bool base_addr_is_offset);
 
   /// A binary to find and load into a Target.
@@ -466,12 +466,13 @@ protected:
   /// \param base_addr The virtual base address \p module is loaded at.
   virtual void UpdateLoadedSections(lldb::ModuleSP module,
                                     lldb::addr_t link_map_addr,
-                                    lldb::addr_t base_addr,
+                                    const ProcessAddress &base_addr,
                                     bool base_addr_is_offset);
 
   // Utility method so base classes can share implementation of
   // UpdateLoadedSections
-  void UpdateLoadedSectionsCommon(lldb::ModuleSP module, lldb::addr_t base_addr,
+  void UpdateLoadedSectionsCommon(lldb::ModuleSP module,
+                                  const ProcessAddress &base_addr,
                                   bool base_addr_is_offset);
 
   /// Removes the loaded sections from the target in \p module.

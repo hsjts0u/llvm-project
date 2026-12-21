@@ -2941,3 +2941,49 @@ TEST_F(MemoryTest, TestReadAndWriteValuesInAddressSpace) {
   const std::vector<ProcessAddress> expected_writes = {addr, addr + 8};
   EXPECT_EQ(process_sp->m_writes, expected_writes);
 }
+
+namespace {
+// An object file that keeps the address that it was loaded at.
+class LoadableObjectFile : public InMemoryObjectFile {
+public:
+  using InMemoryObjectFile::InMemoryObjectFile;
+
+  bool SetLoadAddress(Target &, const ProcessAddress &value, bool) override {
+    m_load_addresses.push_back(value);
+    return true;
+  }
+
+  std::vector<ProcessAddress> m_load_addresses;
+};
+
+// A module with the object file that it is given.
+class ModuleWithObjectFile : public Module {
+public:
+  ModuleWithObjectFile() : Module(ModuleSpec()) {}
+  ObjectFile *GetObjectFile() override { return m_object_file; }
+  ObjectFile *m_object_file = nullptr;
+};
+} // namespace
+
+// A module gives its object file the address that it is loaded at, with the
+// address space of that address.
+TEST_F(MemoryTest, TestSetLoadAddressInAddressSpace) {
+  AddressSpaceTestTarget test;
+  ASSERT_TRUE(test.process_sp);
+  const ProcessAddress default_addr(0x1000);
+  const ProcessAddress other_addr(0x1000, AddressSpaceProcess::g_addr_space);
+
+  auto module_sp = std::make_shared<ModuleWithObjectFile>();
+  LoadableObjectFile object_file(module_sp, test.process_sp);
+  module_sp->m_object_file = &object_file;
+
+  for (const ProcessAddress &addr : {default_addr, other_addr}) {
+    bool changed = false;
+    EXPECT_TRUE(
+        module_sp->SetLoadAddress(*test.target_sp, addr, false, changed));
+    EXPECT_TRUE(changed);
+  }
+
+  const std::vector<ProcessAddress> expected = {default_addr, other_addr};
+  EXPECT_EQ(object_file.m_load_addresses, expected);
+}

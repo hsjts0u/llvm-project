@@ -468,8 +468,10 @@ bool ObjectFilePECOFF::ParseHeader() {
   return false;
 }
 
-bool ObjectFilePECOFF::SetLoadAddress(Target &target, addr_t value,
+bool ObjectFilePECOFF::SetLoadAddress(Target &target,
+                                      const ProcessAddress &process_value,
                                       bool value_is_offset) {
+  lldb::addr_t value = process_value.GetValue();
   bool changed = false;
   ModuleSP module_sp = GetModule();
   if (module_sp) {
@@ -489,7 +491,9 @@ bool ObjectFilePECOFF::SetLoadAddress(Target &target, addr_t value,
         SectionSP section_sp(section_list->GetSectionAtIndex(sect_idx));
         if (section_sp && !section_sp->IsThreadSpecific()) {
           if (target.SetSectionLoadAddress(
-                  section_sp, section_sp->GetFileAddress() + value))
+                  section_sp,
+                  ProcessAddress(section_sp->GetFileAddress() + value,
+                                 process_value.GetAddressSpace())))
             ++num_loaded_sections;
         }
       }
