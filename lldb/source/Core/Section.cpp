@@ -227,19 +227,46 @@ lldb::addr_t Section::GetOffset() const {
 }
 
 addr_t Section::GetLoadBaseAddress(Target *target) const {
-  return GetLoadBaseProcessAddress(target).GetValue();
+  return GetLoadBaseProcessAddress(target, LLDB_DEFAULT_ADDRESS_SPACE_ID)
+      .GetValue();
 }
 
 ProcessAddress Section::GetLoadBaseProcessAddress(Target *target) const {
+  const std::vector<ProcessAddress> load_base_addrs =
+      GetLoadBaseProcessAddresses(target);
+  if (load_base_addrs.size() != 1)
+    return LLDB_INVALID_ADDRESS;
+  return load_base_addrs.front();
+}
+
+std::vector<ProcessAddress>
+Section::GetLoadBaseProcessAddresses(Target *target) const {
+  if (SectionSP parent_sp = GetParent()) {
+    std::vector<ProcessAddress> load_base_addrs =
+        parent_sp->GetLoadBaseProcessAddresses(target);
+    if (!load_base_addrs.empty()) {
+      for (ProcessAddress &load_base_addr : load_base_addrs)
+        load_base_addr = ProcessAddress(load_base_addr.GetValue() + GetOffset(),
+                                        load_base_addr.GetAddressSpace());
+      return load_base_addrs;
+    }
+  }
+  return target->GetSectionLoadAddresses(
+      const_cast<Section *>(this)->shared_from_this());
+}
+
+ProcessAddress
+Section::GetLoadBaseProcessAddress(Target *target,
+                                   lldb::addr_space_t address_space) const {
   if (SectionSP parent_sp = GetParent()) {
     const ProcessAddress parent_load_base_addr =
-        parent_sp->GetLoadBaseProcessAddress(target);
+        parent_sp->GetLoadBaseProcessAddress(target, address_space);
     if (parent_load_base_addr.GetValue() != LLDB_INVALID_ADDRESS)
       return ProcessAddress(parent_load_base_addr.GetValue() + GetOffset(),
                             parent_load_base_addr.GetAddressSpace());
   }
   return target->GetSectionLoadAddress(
-      const_cast<Section *>(this)->shared_from_this());
+      const_cast<Section *>(this)->shared_from_this(), address_space);
 }
 
 bool Section::ResolveContainedAddress(addr_t offset, Address &so_addr,
@@ -274,7 +301,8 @@ bool Section::ContainsFileAddress(addr_t vm_addr) const {
 }
 
 void Section::Dump(llvm::raw_ostream &s, unsigned indent, Target *target,
-                   uint32_t depth) const {
+                   uint32_t depth,
+                   std::optional<lldb::addr_space_t> address_space) const {
   s.indent(indent);
   s << llvm::format("0x%16.16" PRIx64 " %-22s ", GetID(), GetTypeAsCString());
   bool resolved = true;
@@ -284,7 +312,9 @@ void Section::Dump(llvm::raw_ostream &s, unsigned indent, Target *target,
     s.indent(39);
   else {
     if (target)
-      addr = GetLoadBaseAddress(target);
+      addr = (address_space ? GetLoadBaseProcessAddress(target, *address_space)
+                            : GetLoadBaseProcessAddress(target))
+                 .GetValue();
 
     if (addr == LLDB_INVALID_ADDRESS) {
       if (target)

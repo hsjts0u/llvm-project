@@ -29,6 +29,7 @@
 #include "lldb/Utility/ArchSpec.h"
 #include "lldb/Utility/DataBufferHeap.h"
 #include "lldb/Utility/DataExtractor.h"
+#include "lldb/Utility/StreamString.h"
 #include "llvm/Testing/Support/Error.h"
 #include "gtest/gtest.h"
 #include <cstdint>
@@ -2308,6 +2309,84 @@ TEST_F(MemoryTest, TestReadSectionDataInSectionAddressSpace) {
   ASSERT_EQ(test.process_sp->m_reads.size(), 2u);
   EXPECT_EQ(test.process_sp->m_reads[0], test.load_addr + 0x10);
   EXPECT_EQ(test.process_sp->m_reads[1], test.load_addr);
+}
+
+// Test that a target loads a section in a second address space, and keeps it
+// loaded in the first one.
+TEST_F(MemoryTest, TestLoadSectionInTwoAddressSpaces) {
+  AddressSpaceTestTarget test;
+  ASSERT_TRUE(test.process_sp);
+  Target *target = test.target_sp.get();
+  const lldb::SectionSP &section_sp = test.section_sp;
+
+  const ProcessAddress default_load_addr(0x4000);
+  EXPECT_TRUE(target->SetSectionLoadAddress(section_sp, default_load_addr));
+  // Loading it at the address that it has there changes nothing.
+  EXPECT_FALSE(target->SetSectionLoadAddress(section_sp, default_load_addr));
+  EXPECT_FALSE(target->SetSectionLoadAddress(section_sp, test.load_addr));
+
+  EXPECT_EQ(target->GetSectionLoadAddress(section_sp,
+                                          AddressSpaceProcess::g_addr_space),
+            test.load_addr);
+  EXPECT_EQ(
+      target->GetSectionLoadAddress(section_sp, LLDB_DEFAULT_ADDRESS_SPACE_ID),
+      default_load_addr);
+  EXPECT_EQ(target->GetSectionLoadAddresses(section_sp),
+            (std::vector<ProcessAddress>{test.load_addr, default_load_addr}));
+
+  // An address of the section has a load address in each address space, and
+  // an address of either copy is an address of the section.
+  const Address so_addr(section_sp, 0x10);
+  EXPECT_EQ(so_addr.GetProcessAddress(target, LLDB_DEFAULT_ADDRESS_SPACE_ID),
+            default_load_addr + 0x10);
+  EXPECT_EQ(
+      so_addr.GetProcessAddress(target, AddressSpaceProcess::g_addr_space),
+      test.load_addr + 0x10);
+  EXPECT_EQ(so_addr.GetProcessAddresses(target),
+            (std::vector<ProcessAddress>{test.load_addr + 0x10,
+                                         default_load_addr + 0x10}));
+  // An lldb::addr_t is an address of the default address space.
+  EXPECT_EQ(so_addr.GetLoadAddress(target),
+            default_load_addr.GetValue() + 0x10);
+  EXPECT_EQ(section_sp->GetLoadBaseAddress(target),
+            default_load_addr.GetValue());
+  // It has no one load address without an address space.
+  EXPECT_EQ(so_addr.GetProcessAddress(target), LLDB_INVALID_ADDRESS);
+  EXPECT_EQ(section_sp->GetLoadBaseProcessAddress(target),
+            LLDB_INVALID_ADDRESS);
+  // So two addresses of the section have no load addresses to compare, and
+  // compare as two addresses that are not loaded do.
+  EXPECT_EQ(
+      Address::CompareLoadAddress(so_addr, Address(section_sp, 0x20), target),
+      0);
+  // Memory can be read at an address of one address space only.
+  char buf[4];
+  Status error;
+  EXPECT_EQ(target->ReadMemory(so_addr, buf, sizeof(buf), error,
+                               /*force_live_memory=*/true),
+            0u);
+  EXPECT_THAT(error.AsCString(),
+              testing::HasSubstr("more than one address space"));
+  for (const ProcessAddress &load_addr : {test.load_addr, default_load_addr}) {
+    Address resolved;
+    EXPECT_TRUE(target->ResolveLoadAddress(load_addr + 0x10, resolved));
+    EXPECT_EQ(resolved, so_addr);
+  }
+
+  // The section load list is dumped with the range of each copy.
+  StreamString dump;
+  target->DumpSectionLoadList(dump);
+  EXPECT_NE(dump.GetString().find("[0x0000000000004000-0x0000000000005000)"),
+            llvm::StringRef::npos);
+  EXPECT_NE(dump.GetString().find("[0x0f00000000001000-0x0f00000000002000)"),
+            llvm::StringRef::npos);
+
+  // Unloading it from one address space keeps it loaded in the other one.
+  EXPECT_TRUE(target->SetSectionUnloaded(section_sp, test.load_addr));
+  EXPECT_EQ(section_sp->GetLoadBaseProcessAddress(target), default_load_addr);
+  EXPECT_EQ(so_addr.GetProcessAddress(target), default_load_addr + 0x10);
+  Address resolved;
+  EXPECT_FALSE(target->ResolveLoadAddress(test.load_addr + 0x10, resolved));
 }
 
 TEST_F(MemoryTest, TestPointerToLoadAddressApertures) {

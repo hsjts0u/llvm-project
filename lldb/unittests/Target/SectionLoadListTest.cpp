@@ -242,15 +242,77 @@ TEST_F(SectionLoadListTest, UnloadKeepsOtherAddressSpace) {
   EXPECT_EQ(ResolvedSection(list, 0x10000), m_text_sp.get());
 }
 
-TEST_F(SectionLoadListTest, MoveToAnotherAddressSpace) {
+TEST_F(SectionLoadListTest, LoadInAnotherAddressSpace) {
   SectionLoadList list;
-  const ProcessAddress other_addr(0x10000, 1);
-  ASSERT_TRUE(list.SetSectionLoadAddress(m_text_sp, 0x10000));
+  const ProcessAddress default_addr = 0x10000;
+  const ProcessAddress other_addr(0x30000, 1);
+  ASSERT_TRUE(list.SetSectionLoadAddress(m_text_sp, default_addr));
 
-  // The same address in another address space is another place.
+  // A section has one load address in each address space, so it is loaded in
+  // both of them.
   EXPECT_TRUE(list.SetSectionLoadAddress(m_text_sp, other_addr));
-  EXPECT_EQ(ResolvedSection(list, 0x10000), nullptr);
+  EXPECT_FALSE(list.SetSectionLoadAddress(m_text_sp, other_addr));
+  EXPECT_EQ(ResolvedSection(list, default_addr), m_text_sp.get());
   EXPECT_EQ(ResolvedSection(list, other_addr), m_text_sp.get());
+
+  // The section has a load address in each address space, and no one load
+  // address without an address space.
+  EXPECT_EQ(list.GetSectionLoadAddress(m_text_sp), LLDB_INVALID_ADDRESS);
+  EXPECT_EQ(
+      list.GetSectionLoadAddress(m_text_sp, LLDB_DEFAULT_ADDRESS_SPACE_ID),
+      default_addr);
+  EXPECT_EQ(list.GetSectionLoadAddress(m_text_sp, 1), other_addr);
+  EXPECT_EQ(list.GetSectionLoadAddress(m_text_sp, 2), LLDB_INVALID_ADDRESS);
+  const std::vector<ProcessAddress> both = {default_addr, other_addr};
+  EXPECT_EQ(list.GetSectionLoadAddresses(m_text_sp), both);
+
+  // An address of either copy is the same address of the section.
+  Address default_so_addr, other_so_addr;
+  ASSERT_TRUE(list.ResolveLoadAddress(default_addr + 0x10, default_so_addr));
+  ASSERT_TRUE(list.ResolveLoadAddress(other_addr + 0x10, other_so_addr));
+  EXPECT_EQ(default_so_addr, other_so_addr);
+}
+
+TEST_F(SectionLoadListTest, MoveWithinAnAddressSpace) {
+  SectionLoadList list;
+  ASSERT_TRUE(list.SetSectionLoadAddress(m_text_sp, 0x10000));
+  ASSERT_TRUE(
+      list.SetSectionLoadAddress(m_text_sp, ProcessAddress(0x30000, 1)));
+
+  // The section moves in the address space of its new address, and stays
+  // where it is in the other one.
+  EXPECT_TRUE(
+      list.SetSectionLoadAddress(m_text_sp, ProcessAddress(0x40000, 1)));
+  EXPECT_EQ(ResolvedSection(list, ProcessAddress(0x30000, 1)), nullptr);
+  EXPECT_EQ(ResolvedSection(list, ProcessAddress(0x40000, 1)), m_text_sp.get());
+  EXPECT_EQ(ResolvedSection(list, 0x10000), m_text_sp.get());
+  EXPECT_EQ(
+      list.GetSectionLoadAddress(m_text_sp, LLDB_DEFAULT_ADDRESS_SPACE_ID),
+      0x10000u);
+  EXPECT_EQ(list.GetSectionLoadAddress(m_text_sp, 1),
+            ProcessAddress(0x40000, 1));
+}
+
+TEST_F(SectionLoadListTest, UnloadFromOneAddressSpace) {
+  SectionLoadList list;
+  const ProcessAddress default_addr = 0x10000;
+  const ProcessAddress other_addr(0x30000, 1);
+  ASSERT_TRUE(list.SetSectionLoadAddress(m_text_sp, default_addr));
+  ASSERT_TRUE(list.SetSectionLoadAddress(m_text_sp, other_addr));
+
+  // The section stays loaded in the other address space, which is then the
+  // only one that it is loaded in.
+  EXPECT_TRUE(list.SetSectionUnloaded(m_text_sp, default_addr));
+  EXPECT_EQ(ResolvedSection(list, default_addr), nullptr);
+  EXPECT_EQ(ResolvedSection(list, other_addr), m_text_sp.get());
+  EXPECT_EQ(list.GetSectionLoadAddress(m_text_sp), other_addr);
+  EXPECT_FALSE(list.SetSectionUnloaded(m_text_sp, default_addr));
+
+  // Without an address, the section is unloaded from every address space.
+  ASSERT_TRUE(list.SetSectionLoadAddress(m_text_sp, default_addr));
+  EXPECT_EQ(list.SetSectionUnloaded(m_text_sp), 2u);
+  EXPECT_EQ(list.GetSectionLoadAddress(m_text_sp), LLDB_INVALID_ADDRESS);
+  EXPECT_TRUE(list.IsEmpty());
 }
 
 TEST_F(SectionLoadListTest, ThreadPlaysNoPart) {

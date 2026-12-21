@@ -1460,10 +1460,21 @@ public:
                              bool force_live_memory = false);
 
   bool HasLoadedSections();
-
-  /// The address \a section_sp is loaded at, or LLDB_INVALID_ADDRESS in the
-  /// default address space if it is not loaded.
+  /// The address \a section_sp is loaded at if it is loaded in exactly one
+  /// address space, or LLDB_INVALID_ADDRESS in the default address space if
+  /// it is not loaded, or is loaded in more than one.
   ProcessAddress GetSectionLoadAddress(const lldb::SectionSP &section_sp);
+
+  /// The address \a section_sp is loaded at in \a address_space, or
+  /// LLDB_INVALID_ADDRESS in the default address space if it is not loaded
+  /// there.
+  ProcessAddress GetSectionLoadAddress(const lldb::SectionSP &section_sp,
+                                       lldb::addr_space_t address_space);
+
+  /// Every address \a section_sp is loaded at, one for each address space that
+  /// it is loaded in, in the order in which it was loaded there.
+  std::vector<ProcessAddress>
+  GetSectionLoadAddresses(const lldb::SectionSP &section_sp);
 
   void ClearSectionLoadList();
 

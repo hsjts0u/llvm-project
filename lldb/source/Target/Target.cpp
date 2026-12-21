@@ -2195,8 +2195,10 @@ size_t Target::ReadMemory(const Address &addr, void *dst, size_t dst_len,
   if (ProcessIsValid()) {
     // As in Process::ReadMemory, we only know how to remove non-address bits
     // from an address in the default address space.
+    // An address that has no one load address is left as it is.
     const ProcessAddress process_addr = addr.GetProcessAddress(this);
-    if (process_addr.IsInDefaultAddressSpace())
+    if (process_addr.GetValue() != LLDB_INVALID_ADDRESS &&
+        process_addr.IsInDefaultAddressSpace())
       if (const ABISP &abi = m_process_sp->GetABI())
         fixed_addr.SetLoadAddress(abi->FixAnyAddress(process_addr.GetValue()),
                                   this);
@@ -2268,6 +2270,15 @@ size_t Target::ReadMemory(const Address &addr, void *dst, size_t dst_len,
 
     if (load_addr.GetValue() == LLDB_INVALID_ADDRESS) {
       ModuleSP addr_module_sp(resolved_addr.GetModule());
+      if (resolved_addr.GetProcessAddresses(this).size() > 1) {
+        // The memory of each address space can differ, so there is no one to
+        // read, and the object file does not say what any of them has now.
+        error = Status::FromErrorStringWithFormatv(
+            "{0:F}[{1:x+}] is loaded in more than one address space",
+            addr_module_sp ? addr_module_sp->GetFileSpec() : FileSpec(),
+            resolved_addr.GetFileAddress());
+        return 0;
+      }
       if (addr_module_sp && addr_module_sp->GetFileSpec())
         error = Status::FromErrorStringWithFormatv(
             "{0:F}[{1:x+}] can't be resolved, {0:F} is not currently loaded",
@@ -3669,9 +3680,12 @@ bool Target::ResolveFileAddress(lldb::addr_t file_addr,
 bool Target::SetSectionLoadAddress(const SectionSP &section_sp,
                                    const ProcessAddress &new_section_load_addr,
                                    bool warn_multiple) {
+  // A section has one load address in each address space, so the new one only
+  // changes something if it is not the one of its address space.
   const ProcessAddress old_section_load_addr =
       m_section_load_history.GetSectionLoadAddress(
-          SectionLoadHistory::eStopIDNow, section_sp);
+          SectionLoadHistory::eStopIDNow, section_sp,
+          new_section_load_addr.GetAddressSpace());
   if (old_section_load_addr.GetSpaceAndValue() !=
       new_section_load_addr.GetSpaceAndValue()) {
     uint32_t stop_id = 0;
@@ -6278,6 +6292,16 @@ bool Target::HasLoadedSections() { return !GetSectionLoadList().IsEmpty(); }
 ProcessAddress
 Target::GetSectionLoadAddress(const lldb::SectionSP &section_sp) {
   return GetSectionLoadList().GetSectionLoadAddress(section_sp);
+}
+
+ProcessAddress Target::GetSectionLoadAddress(const lldb::SectionSP &section_sp,
+                                             lldb::addr_space_t address_space) {
+  return GetSectionLoadList().GetSectionLoadAddress(section_sp, address_space);
+}
+
+std::vector<ProcessAddress>
+Target::GetSectionLoadAddresses(const lldb::SectionSP &section_sp) {
+  return GetSectionLoadList().GetSectionLoadAddresses(section_sp);
 }
 
 void Target::ClearSectionLoadList() { GetSectionLoadList().Clear(); }

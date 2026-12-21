@@ -85,6 +85,12 @@ bool UserExpression::LockAndCheckContext(ExecutionContext &exe_ctx,
   if (m_address.IsValid()) {
     if (!frame_sp)
       return false;
+    // An address whose section is not loaded, or is loaded in more than one
+    // address space, has no load address to compare. Two such addresses would
+    // compare equal, so they are not taken as the same place.
+    if (m_address.GetProcessAddress(target_sp.get()).GetValue() ==
+        LLDB_INVALID_ADDRESS)
+      return false;
     return (Address::CompareLoadAddress(m_address,
                                         frame_sp->GetFrameCodeAddress(),
                                         target_sp.get()) == 0);

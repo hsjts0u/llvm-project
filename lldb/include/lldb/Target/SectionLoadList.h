@@ -13,11 +13,13 @@
 #include <map>
 #include <mutex>
 #include <utility>
+#include <vector>
 
 #include "lldb/Core/Section.h"
 #include "lldb/Utility/ProcessAddress.h"
 #include "lldb/lldb-public.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/SmallVector.h"
 
 namespace lldb_private {
 
@@ -40,15 +42,30 @@ public:
 
   void Clear();
 
-  /// The address \a section_sp was loaded at, or LLDB_INVALID_ADDRESS in the
-  /// default address space if it is not loaded. It never has a thread.
+  /// The address \a section_sp is loaded at if it is loaded in exactly one
+  /// address space, or LLDB_INVALID_ADDRESS in the default address space if
+  /// it is not loaded, or is loaded in more than one. It never has a thread.
   ProcessAddress GetSectionLoadAddress(const lldb::SectionSP &section_sp) const;
+
+  /// The address \a section_sp is loaded at in \a address_space, or
+  /// LLDB_INVALID_ADDRESS in the default address space if it is not loaded
+  /// there.
+  ProcessAddress GetSectionLoadAddress(const lldb::SectionSP &section_sp,
+                                       lldb::addr_space_t address_space) const;
+
+  /// Every address \a section_sp is loaded at, one for each address space, in
+  /// the order in which it was loaded there.
+  std::vector<ProcessAddress>
+  GetSectionLoadAddresses(const lldb::SectionSP &section_sp) const;
 
   /// Sections are looked up by address space and address. The thread of
   /// \a load_addr plays no part.
   bool ResolveLoadAddress(const ProcessAddress &load_addr, Address &so_addr,
                           bool allow_section_end = false) const;
 
+  /// Load \a section_sp at \a load_addr. A section that is already loaded in
+  /// the address space of \a load_addr moves there. One that is loaded in
+  /// other address spaces stays loaded in them.
   bool SetSectionLoadAddress(const lldb::SectionSP &section_sp,
                              const ProcessAddress &load_addr,
                              bool warn_multiple = false);
@@ -59,9 +76,7 @@ public:
   bool SetSectionUnloaded(const lldb::SectionSP &section_sp,
                           const ProcessAddress &load_addr);
 
-  // Unload all instances of a section. This function can be used on systems
-  // that don't support multiple copies of the same shared library to be loaded
-  // at the same time.
+  // Unload a section from every address space that it is loaded in.
   size_t SetSectionUnloaded(const lldb::SectionSP &section_sp);
 
   void Dump(Stream &s, Target *target);
@@ -72,7 +87,11 @@ protected:
   /// ProcessAddress is not kept.
   typedef std::pair<lldb::addr_space_t, lldb::addr_t> LoadAddress;
   typedef std::map<LoadAddress, lldb::SectionSP> addr_to_sect_collection;
-  typedef llvm::DenseMap<const Section *, LoadAddress> sect_to_addr_collection;
+  /// The load addresses of a section, at most one for each address space, in
+  /// the order in which the section was loaded there.
+  typedef llvm::SmallVector<LoadAddress, 1> LoadAddresses;
+  typedef llvm::DenseMap<const Section *, LoadAddresses>
+      sect_to_addr_collection;
   addr_to_sect_collection m_addr_to_sect;
   sect_to_addr_collection m_sect_to_addr;
   mutable std::recursive_mutex m_mutex;

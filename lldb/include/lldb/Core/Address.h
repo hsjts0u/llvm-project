@@ -198,6 +198,13 @@ public:
   ///     1 if lhs > rhs
   static int CompareFileAddress(const Address &lhs, const Address &rhs);
 
+  /// Compare the load addresses of two addresses.
+  ///
+  /// An address has a load address to compare if its section is loaded in
+  /// exactly one address space (\see GetProcessAddress). One that
+  /// has none compares as LLDB_INVALID_ADDRESS, so two such addresses
+  /// compare equal: a caller that asks whether two addresses are the same
+  /// place checks that they have a load address first.
   static int CompareLoadAddress(const Address &lhs, const Address &rhs,
                                 Target *target);
 
@@ -274,19 +281,17 @@ public:
   ///     from memory only with no representation on disk).
   lldb::addr_t GetFileAddress() const;
 
-  /// Same as GetProcessAddress, but returns just the lldb::addr_t, without the
-  /// address space.
+  /// Get the load address in the default address space.
   ///
   /// \return
   ///     The load address, or LLDB_INVALID_ADDRESS if the address is currently
-  ///     not loaded, or if it is loaded in an address space other than the
-  ///     default one, which an lldb::addr_t cannot represent. GetProcessAddress
-  ///     tells the two apart.
+  ///     not loaded in the default address space.
   ///
   /// \see Address::GetProcessAddress()
   lldb::addr_t GetLoadAddress(Target *target) const;
 
-  /// Get the load address together with the address space it is in.
+  /// Get the load address, together with the address space it is in, of an
+  /// address whose section is loaded in exactly one address space.
   ///
   /// If an address comes from a file on disk that has section relative
   /// addresses, then it has a virtual address that is relative to unique
@@ -299,10 +304,34 @@ public:
   /// Its load addresses then only name memory within that address space. An
   /// address without a section is in the default address space.
   ///
+  /// A section has one load address in each address space that it is loaded
+  /// in. A caller that knows the address space, or wants every load address,
+  /// uses GetProcessAddress(Target *, lldb::addr_space_t) or
+  /// GetProcessAddresses.
+  ///
   /// \return
   ///     The load address, or LLDB_INVALID_ADDRESS in the default address
-  ///     space if the address is currently not loaded.
+  ///     space if the address is currently not loaded, or is loaded in more
+  ///     than one address space.
   ProcessAddress GetProcessAddress(Target *target) const;
+
+  /// Get the load address in each address space that the section of this
+  /// address is loaded in, in the order in which it was loaded there.
+  ///
+  /// \return
+  ///     The load addresses. Empty if the address is currently not loaded. An
+  ///     address without a section has the one load address that is its
+  ///     offset.
+  std::vector<ProcessAddress> GetProcessAddresses(Target *target) const;
+
+  /// Get the load address in \a address_space.
+  ///
+  /// \return
+  ///     The load address, or LLDB_INVALID_ADDRESS in the default address
+  ///     space if the address is not loaded in \a address_space. An address
+  ///     without a section is in the default address space only.
+  ProcessAddress GetProcessAddress(Target *target,
+                                   lldb::addr_space_t address_space) const;
 
   /// Get the load address as a callable code load address.
   ///

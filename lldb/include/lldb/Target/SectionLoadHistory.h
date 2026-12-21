@@ -41,9 +41,16 @@ public:
 
   uint32_t GetLastStopID() const;
 
-  // Get the section load address given a process stop ID
+  // Get the section load address given a process stop ID, for a section that
+  // is loaded in exactly one address space.
   ProcessAddress GetSectionLoadAddress(uint32_t stop_id,
                                        const lldb::SectionSP &section_sp);
+
+  // Get the section load address given a process stop ID and a specified
+  // address space.
+  ProcessAddress GetSectionLoadAddress(uint32_t stop_id,
+                                       const lldb::SectionSP &section_sp,
+                                       lldb::addr_space_t address_space);
 
   bool ResolveLoadAddress(uint32_t stop_id, const ProcessAddress &load_addr,
                           Address &so_addr, bool allow_section_end = false);

@@ -301,36 +301,50 @@ addr_t Address::GetFileAddress() const {
 }
 
 addr_t Address::GetLoadAddress(Target *target) const {
-  const ProcessAddress process_addr = GetProcessAddress(target);
-  if (!process_addr.IsInDefaultAddressSpace())
-    return LLDB_INVALID_ADDRESS;
-  return process_addr.GetValue();
+  return GetProcessAddress(target, LLDB_DEFAULT_ADDRESS_SPACE_ID).GetValue();
 }
 
 ProcessAddress Address::GetProcessAddress(Target *target) const {
-  SectionSP section_sp(GetSection());
-  if (section_sp) {
-    if (target) {
-      ProcessAddress sect_load_addr =
-          section_sp->GetLoadBaseProcessAddress(target);
-
-      if (sect_load_addr.GetValue() != LLDB_INVALID_ADDRESS) {
-        // We have a valid file range, so we can return the file based address
-        // by adding the file base address to our offset
-        return sect_load_addr + m_offset;
-      }
-    }
-  } else if (SectionWasDeletedPrivate()) {
-    // Used to have a valid section but it got deleted so the offset doesn't
-    // mean anything without the section
+  const std::vector<ProcessAddress> load_addrs = GetProcessAddresses(target);
+  if (load_addrs.size() != 1)
     return LLDB_INVALID_ADDRESS;
-  } else {
-    // We don't have a section so the offset is the load address
+  return load_addrs.front();
+}
+
+std::vector<ProcessAddress> Address::GetProcessAddresses(Target *target) const {
+  SectionSP section_sp(GetSection());
+  if (!section_sp) {
+    if (SectionWasDeletedPrivate())
+      return {};
+    return {m_offset};
+  }
+  if (!target)
+    return {};
+  std::vector<ProcessAddress> load_addrs =
+      section_sp->GetLoadBaseProcessAddresses(target);
+  for (ProcessAddress &load_addr : load_addrs)
+    load_addr = load_addr + m_offset;
+  return load_addrs;
+}
+
+ProcessAddress Address::GetProcessAddress(Target *target,
+                                          addr_space_t address_space) const {
+  SectionSP section_sp(GetSection());
+  if (!section_sp) {
+    // An address without a section is its offset, in the default address
+    // space.
+    if (SectionWasDeletedPrivate() ||
+        address_space != LLDB_DEFAULT_ADDRESS_SPACE_ID)
+      return LLDB_INVALID_ADDRESS;
     return m_offset;
   }
-  // The section isn't resolved or an invalid target was passed in so we can't
-  // return a valid load address.
-  return LLDB_INVALID_ADDRESS;
+  if (!target)
+    return LLDB_INVALID_ADDRESS;
+  const ProcessAddress sect_load_addr =
+      section_sp->GetLoadBaseProcessAddress(target, address_space);
+  if (sect_load_addr.GetValue() == LLDB_INVALID_ADDRESS)
+    return LLDB_INVALID_ADDRESS;
+  return sect_load_addr + m_offset;
 }
 
 addr_t Address::GetCallableLoadAddress(Target *target, bool is_indirect) const {
@@ -367,10 +381,12 @@ bool Address::SetCallableLoadAddress(lldb::addr_t load_addr, Target *target) {
 
 addr_t Address::GetOpcodeLoadAddress(Target *target,
                                      AddressClass addr_class) const {
-  const ProcessAddress code_addr = GetOpcodeProcessAddress(target, addr_class);
-  if (!code_addr.IsInDefaultAddressSpace())
-    return LLDB_INVALID_ADDRESS;
-  return code_addr.GetValue();
+  const addr_t code_addr = GetLoadAddress(target);
+  if (code_addr == LLDB_INVALID_ADDRESS)
+    return code_addr;
+  if (addr_class == AddressClass::eInvalid)
+    addr_class = GetAddressClass();
+  return target->GetOpcodeLoadAddress(code_addr, addr_class);
 }
 
 ProcessAddress Address::GetOpcodeProcessAddress(Target *target,

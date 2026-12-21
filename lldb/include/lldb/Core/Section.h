@@ -20,6 +20,7 @@
 #include "llvm/Support/JSON.h"
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include <cstddef>
@@ -168,17 +169,35 @@ public:
 
   const SectionList &GetChildren() const { return m_children; }
 
+  /// Dump this section with the range that it is loaded at in \a target. A
+  /// section can be loaded in more than one address space. With
+  /// \a address_space, the range is in the space specified. Without it, the
+  /// range is in the address space that the section is uniquely loaded in.
   void Dump(llvm::raw_ostream &s, unsigned indent, Target *target,
-            uint32_t depth) const;
+            uint32_t depth,
+            std::optional<lldb::addr_space_t> address_space = {}) const;
 
   void DumpName(llvm::raw_ostream &s) const;
 
+  /// The load base address of this section in the default address space,
+  /// or LLDB_INVALID_ADDRESS if it is not loaded there.
   lldb::addr_t GetLoadBaseAddress(Target *target) const;
 
   /// The load base address together with the address space this section is
   /// loaded in, or LLDB_INVALID_ADDRESS in the default address space if it is
-  /// not loaded.
+  /// not loaded, or is loaded in more than one address space.
   ProcessAddress GetLoadBaseProcessAddress(Target *target) const;
+
+  /// The load base address of this section in each address space that it is
+  /// loaded in, in the order in which it was loaded there.
+  std::vector<ProcessAddress> GetLoadBaseProcessAddresses(Target *target) const;
+
+  /// The load base address of this section in \a address_space, or
+  /// LLDB_INVALID_ADDRESS in the default address space if it is not loaded
+  /// there.
+  ProcessAddress
+  GetLoadBaseProcessAddress(Target *target,
+                            lldb::addr_space_t address_space) const;
 
   bool ResolveContainedAddress(lldb::addr_t offset, Address &so_addr,
                                bool allow_section_end = false) const;

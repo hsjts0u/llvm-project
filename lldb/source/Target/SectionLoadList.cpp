@@ -16,6 +16,7 @@
 #include "lldb/Utility/LLDBLog.h"
 #include "lldb/Utility/Log.h"
 #include "lldb/Utility/Stream.h"
+#include "llvm/ADT/STLExtras.h"
 
 #include <optional>
 
@@ -50,17 +51,42 @@ void SectionLoadList::Clear() {
 
 ProcessAddress
 SectionLoadList::GetSectionLoadAddress(const lldb::SectionSP &section) const {
-  // TODO: add support for the same section having multiple load addresses
-  ProcessAddress section_load_addr = LLDB_INVALID_ADDRESS;
+  const std::vector<ProcessAddress> load_addrs =
+      GetSectionLoadAddresses(section);
+  if (load_addrs.size() != 1)
+    return LLDB_INVALID_ADDRESS;
+  return load_addrs.front();
+}
+
+ProcessAddress
+SectionLoadList::GetSectionLoadAddress(const lldb::SectionSP &section,
+                                       lldb::addr_space_t address_space) const {
   if (section) {
     std::lock_guard<std::recursive_mutex> guard(m_mutex);
     sect_to_addr_collection::const_iterator pos =
         m_sect_to_addr.find(section.get());
 
     if (pos != m_sect_to_addr.end())
-      section_load_addr = ProcessAddress(pos->second.second, pos->second.first);
+      for (const LoadAddress &load_addr : pos->second)
+        if (load_addr.first == address_space)
+          return ProcessAddress(load_addr.second, load_addr.first);
   }
-  return section_load_addr;
+  return LLDB_INVALID_ADDRESS;
+}
+
+std::vector<ProcessAddress>
+SectionLoadList::GetSectionLoadAddresses(const lldb::SectionSP &section) const {
+  std::vector<ProcessAddress> load_addrs;
+  if (section) {
+    std::lock_guard<std::recursive_mutex> guard(m_mutex);
+    sect_to_addr_collection::const_iterator pos =
+        m_sect_to_addr.find(section.get());
+
+    if (pos != m_sect_to_addr.end())
+      for (const LoadAddress &load_addr : pos->second)
+        load_addrs.emplace_back(load_addr.second, load_addr.first);
+  }
+  return load_addrs;
 }
 
 bool SectionLoadList::SetSectionLoadAddress(const lldb::SectionSP &section,
@@ -89,17 +115,22 @@ bool SectionLoadList::SetSectionLoadAddress(const lldb::SectionSP &section,
   // Fill in the section -> load_addr map.
   const LoadAddress new_load_addr = load_addr.GetSpaceAndValue();
   std::lock_guard<std::recursive_mutex> guard(m_mutex);
-  sect_to_addr_collection::iterator sta_pos =
-      m_sect_to_addr.find(section.get());
+  // A section has one load address in each address space, so this one takes
+  // the place of the one that the section has in its address space, if any.
+  LoadAddresses &load_addrs = m_sect_to_addr[section.get()];
+  LoadAddresses::iterator sta_pos =
+      llvm::find_if(load_addrs, [&](const LoadAddress &addr) {
+        return addr.first == new_load_addr.first;
+      });
   std::optional<LoadAddress> old_load_addr;
 
-  if (sta_pos != m_sect_to_addr.end()) {
-    if (new_load_addr == sta_pos->second)
+  if (sta_pos != load_addrs.end()) {
+    if (new_load_addr == *sta_pos)
       return false;
-    old_load_addr = sta_pos->second;
-    sta_pos->second = new_load_addr;
+    old_load_addr = *sta_pos;
+    *sta_pos = new_load_addr;
   } else {
-    m_sect_to_addr.insert({section.get(), new_load_addr});
+    load_addrs.push_back(new_load_addr);
   }
 
   // Fill in the load_addr -> section map.
@@ -164,16 +195,18 @@ size_t SectionLoadList::SetSectionUnloaded(const lldb::SectionSP &section_sp) {
     sect_to_addr_collection::iterator sta_pos =
         m_sect_to_addr.find(section_sp.get());
     if (sta_pos != m_sect_to_addr.end()) {
-      ++unload_count;
-      const LoadAddress load_addr = sta_pos->second;
+      const LoadAddresses load_addrs = std::move(sta_pos->second);
       m_sect_to_addr.erase(sta_pos);
 
-      // Remove the address->section entry, unless another section has taken
-      // that address since.
-      addr_to_sect_collection::iterator ats_pos =
-          m_addr_to_sect.find(load_addr);
-      if (ats_pos != m_addr_to_sect.end() && ats_pos->second == section_sp)
-        m_addr_to_sect.erase(ats_pos);
+      for (const LoadAddress &load_addr : load_addrs) {
+        ++unload_count;
+        // Remove the address->section entry, unless another section has taken
+        // that address since.
+        addr_to_sect_collection::iterator ats_pos =
+            m_addr_to_sect.find(load_addr);
+        if (ats_pos != m_addr_to_sect.end() && ats_pos->second == section_sp)
+          m_addr_to_sect.erase(ats_pos);
+      }
     }
   }
   return unload_count;
@@ -201,8 +234,18 @@ bool SectionLoadList::SetSectionUnloaded(const lldb::SectionSP &section_sp,
   sect_to_addr_collection::iterator sta_pos =
       m_sect_to_addr.find(section_sp.get());
   if (sta_pos != m_sect_to_addr.end()) {
-    erased = true;
-    m_sect_to_addr.erase(sta_pos);
+    // Unload the section from the address space of the old load address only.
+    LoadAddresses &load_addrs = sta_pos->second;
+    LoadAddresses::iterator pos =
+        llvm::find_if(load_addrs, [&](const LoadAddress &addr) {
+          return addr.first == load_addr.GetAddressSpace();
+        });
+    if (pos != load_addrs.end()) {
+      erased = true;
+      load_addrs.erase(pos);
+      if (load_addrs.empty())
+        m_sect_to_addr.erase(sta_pos);
+    }
   }
 
   // Leave the entry at this address alone if it maps to another section.
@@ -251,6 +294,9 @@ void SectionLoadList::Dump(Stream &s, Target *target) {
       s.Printf("address space = %" PRIu64 ", ", addr_space);
     s.Printf("addr = 0x%16.16" PRIx64 ", section = %p: ", load_addr,
              static_cast<void *>(pos->second.get()));
-    pos->second->Dump(s.AsRawOstream(), s.GetIndentLevel(), target, 0);
+    // The section can be loaded in other address spaces too. Dump the range
+    // that it has in this one.
+    pos->second->Dump(s.AsRawOstream(), s.GetIndentLevel(), target, 0,
+                      addr_space);
   }
 }

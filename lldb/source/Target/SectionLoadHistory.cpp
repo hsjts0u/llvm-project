@@ -111,6 +111,17 @@ SectionLoadHistory::GetSectionLoadAddress(uint32_t stop_id,
   return section_load_list->GetSectionLoadAddress(section_sp);
 }
 
+ProcessAddress
+SectionLoadHistory::GetSectionLoadAddress(uint32_t stop_id,
+                                          const lldb::SectionSP &section_sp,
+                                          lldb::addr_space_t address_space) {
+  std::lock_guard<std::recursive_mutex> guard(m_mutex);
+  const bool read_only = true;
+  SectionLoadList *section_load_list =
+      GetSectionLoadListForStopID(stop_id, read_only);
+  return section_load_list->GetSectionLoadAddress(section_sp, address_space);
+}
+
 bool SectionLoadHistory::ResolveLoadAddress(uint32_t stop_id,
                                             const ProcessAddress &load_addr,
                                             Address &so_addr,
