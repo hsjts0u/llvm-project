@@ -32,8 +32,10 @@ public:
 
   bool AnyOptionWasSet() const { return m_address_space.OptionWasSet(); }
 
-  /// Get \a addr in the address space that the option names, or in the
-  /// default address space if the option was not set.
+  /// Get \a addr in the address space that the option names. If the option
+  /// was not set, \a addr is a pointer of the thread of \a exe_ctx, which is
+  /// an address of the address space that lists the thread, and of the
+  /// default address space without one.
   ///
   /// An address in a thread specific address space is for the thread of
   /// \a exe_ctx.

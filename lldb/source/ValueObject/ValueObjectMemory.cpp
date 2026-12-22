@@ -65,11 +65,11 @@ ValueObjectMemory::ValueObjectMemory(ExecutionContextScope *exe_scope,
   assert(m_type_sp.get() != nullptr);
   SetName(std::move(name));
   m_value.SetContext(Value::ContextType::LLDBType, m_type_sp.get());
-  TargetSP target_sp(GetTargetSP());
-  lldb::addr_t load_address = m_address.GetLoadAddress(target_sp.get());
-  if (load_address != LLDB_INVALID_ADDRESS) {
+  const ProcessAddress load_address = ResolveProcessAddress(m_address);
+  if (load_address.GetValue() != LLDB_INVALID_ADDRESS) {
     m_value.SetValueType(Value::ValueType::LoadAddress);
-    m_value.GetScalar() = load_address;
+    m_value.GetScalar() = load_address.GetValue();
+    m_value.SetAddressSpace(load_address.GetAddressSpace());
   } else {
     lldb::addr_t file_address = m_address.GetFileAddress();
     if (file_address != LLDB_INVALID_ADDRESS) {
@@ -91,14 +91,13 @@ ValueObjectMemory::ValueObjectMemory(ExecutionContextScope *exe_scope,
   // Do not attempt to construct one of these objects with no variable!
   assert(m_compiler_type.IsValid());
 
-  TargetSP target_sp(GetTargetSP());
-
   SetName(std::move(name));
   m_value.SetCompilerType(m_compiler_type);
-  lldb::addr_t load_address = m_address.GetLoadAddress(target_sp.get());
-  if (load_address != LLDB_INVALID_ADDRESS) {
+  const ProcessAddress load_address = ResolveProcessAddress(m_address);
+  if (load_address.GetValue() != LLDB_INVALID_ADDRESS) {
     m_value.SetValueType(Value::ValueType::LoadAddress);
-    m_value.GetScalar() = load_address;
+    m_value.GetScalar() = load_address.GetValue();
+    m_value.SetAddressSpace(load_address.GetAddressSpace());
   } else {
     lldb::addr_t file_address = m_address.GetFileAddress();
     if (file_address != LLDB_INVALID_ADDRESS) {
@@ -206,10 +205,11 @@ bool ValueObjectMemory::UpdateValue() {
       // If we have a file address, convert it to a load address if we can.
       if (value_type == Value::ValueType::FileAddress &&
           exe_ctx.GetProcessPtr()) {
-        lldb::addr_t load_addr = m_address.GetLoadAddress(target);
-        if (load_addr != LLDB_INVALID_ADDRESS) {
+        const ProcessAddress load_addr = ResolveProcessAddress(m_address);
+        if (load_addr.GetValue() != LLDB_INVALID_ADDRESS) {
           m_value.SetValueType(Value::ValueType::LoadAddress);
-          m_value.GetScalar() = load_addr;
+          m_value.GetScalar() = load_addr.GetValue();
+          m_value.SetAddressSpace(load_addr.GetAddressSpace());
         }
       }
 

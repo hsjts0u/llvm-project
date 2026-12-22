@@ -947,7 +947,7 @@ static void UpdateValueTypeFromLocationDescription(EvalContext &eval_ctx,
 ///          the load address succeed or an empty Optinal otherwise. If
 ///          check_sectionoffset is true we consider LLDB_INVALID_ADDRESS a
 ///          success if so_addr.IsSectionOffset() is true.
-static llvm::Expected<lldb::addr_t>
+static llvm::Expected<ProcessAddress>
 ResolveLoadAddress(EvalContext &eval_ctx, const char *dw_op_type,
                    lldb::addr_t file_addr, Address &so_addr,
                    bool check_sectionoffset = false) {
@@ -958,9 +958,15 @@ ResolveLoadAddress(EvalContext &eval_ctx, const char *dw_op_type,
   if (!eval_ctx.module_sp->ResolveFileAddress(file_addr, so_addr))
     return llvm::createStringError("failed to resolve file address in module");
 
-  const addr_t load_addr = so_addr.GetLoadAddress(eval_ctx.target);
+  // A thread has the data in the copy of the section that its address space
+  // has.
+  Thread *thread =
+      eval_ctx.exe_ctx ? eval_ctx.exe_ctx->GetThreadPtr() : nullptr;
+  const ProcessAddress load_addr =
+      thread ? thread->GetProcessAddress(so_addr)
+             : so_addr.GetProcessAddress(eval_ctx.target);
 
-  if (load_addr == LLDB_INVALID_ADDRESS &&
+  if (load_addr.GetValue() == LLDB_INVALID_ADDRESS &&
       (check_sectionoffset && !so_addr.IsSectionOffset()))
     return llvm::createStringError("failed to resolve load address");
 
@@ -983,6 +989,35 @@ static Scalar DerefSizeExtractDataHelper(uint8_t *addr_bytes,
   if (size <= 8)
     return addr_data.GetMaxU64(&addr_data_offset, size);
   return addr_data.GetAddress(&addr_data_offset);
+}
+
+/// Replace the load address at the top of the stack with the \a size bytes
+/// that the process has there. An address without an address space is a
+/// pointer of the thread that the expression is evaluated for.
+static llvm::Error DerefLoadAddress(EvalContext &eval_ctx, const char *op_name,
+                                    unsigned size) {
+  if (!eval_ctx.exe_ctx)
+    return llvm::createStringError("no execution context for %s", op_name);
+  if (!eval_ctx.process)
+    return llvm::createStringError("no process for %s", op_name);
+
+  const ProcessAddress pointer_addr =
+      eval_ctx.stack.back().GetLoadProcessAddress(eval_ctx.exe_ctx);
+  uint8_t addr_bytes[sizeof(lldb::addr_t)];
+  Status error;
+
+  if (eval_ctx.process->ReadMemory(pointer_addr, &addr_bytes, size, error) !=
+      size)
+    return llvm::createStringError(
+        "failed to dereference pointer from 0x%" PRIx64 " for %s: %s\n",
+        pointer_addr.GetValue(), op_name, error.AsCString());
+
+  eval_ctx.stack.back().GetScalar() = DerefSizeExtractDataHelper(
+      addr_bytes, sizeof(addr_bytes), eval_ctx.process->GetByteOrder(), size);
+  eval_ctx.stack.back().ClearContext();
+  // What it read is not an address of that address space.
+  eval_ctx.stack.back().SetAddressSpace(std::nullopt);
+  return llvm::Error::success();
 }
 
 static llvm::Error Evaluate_DW_OP_deref(EvalContext &eval_ctx,
@@ -1071,9 +1106,10 @@ static llvm::Error Evaluate_DW_OP_deref(EvalContext &eval_ctx,
     if (!maybe_load_addr)
       return maybe_load_addr.takeError();
 
-    addr_t load_addr = *maybe_load_addr;
+    const ProcessAddress load_addr = *maybe_load_addr;
 
-    if (load_addr == LLDB_INVALID_ADDRESS && so_addr.IsSectionOffset()) {
+    if (load_addr.GetValue() == LLDB_INVALID_ADDRESS &&
+        so_addr.IsSectionOffset()) {
       uint8_t addr_bytes[8];
       Status error;
 
@@ -1091,36 +1127,23 @@ static llvm::Error Evaluate_DW_OP_deref(EvalContext &eval_ctx,
       eval_ctx.stack.back().ClearContext();
       break;
     }
-    eval_ctx.stack.back().GetScalar() = load_addr;
-    // Fall through to load address promotion code below.
-  }
-
-    [[fallthrough]];
-  case Value::ValueType::Scalar:
-    // Promote Scalar to LoadAddress and fall through.
+    eval_ctx.stack.back().GetScalar() = load_addr.GetValue();
     eval_ctx.stack.back().SetValueType(Value::ValueType::LoadAddress);
-    [[fallthrough]];
-  case Value::ValueType::LoadAddress: {
-    if (!eval_ctx.exe_ctx)
-      return llvm::createStringError("no execution context for %s", op_name);
-    if (!eval_ctx.process)
-      return llvm::createStringError("no process for %s", op_name);
-
-    lldb::addr_t pointer_addr =
-        eval_ctx.stack.back().GetScalar().ULongLong(LLDB_INVALID_ADDRESS);
-    uint8_t addr_bytes[sizeof(lldb::addr_t)];
-    Status error;
-
-    if (eval_ctx.process->ReadMemory(pointer_addr, &addr_bytes, size, error) !=
-        size)
-      return llvm::createStringError(
-          "failed to dereference pointer from 0x%" PRIx64 " for %s: %s\n",
-          pointer_addr, op_name, error.AsCString());
-
-    eval_ctx.stack.back().GetScalar() = DerefSizeExtractDataHelper(
-        addr_bytes, sizeof(addr_bytes), eval_ctx.process->GetByteOrder(), size);
-    eval_ctx.stack.back().ClearContext();
+    eval_ctx.stack.back().SetAddressSpace(load_addr.GetAddressSpace());
+    if (llvm::Error err = DerefLoadAddress(eval_ctx, op_name, size))
+      return err;
   } break;
+  case Value::ValueType::Scalar:
+    // Promote Scalar to LoadAddress, which is a pointer of the thread.
+    eval_ctx.stack.back().SetValueType(Value::ValueType::LoadAddress);
+    eval_ctx.stack.back().SetAddressSpace(std::nullopt);
+    if (llvm::Error err = DerefLoadAddress(eval_ctx, op_name, size))
+      return err;
+    break;
+  case Value::ValueType::LoadAddress:
+    if (llvm::Error err = DerefLoadAddress(eval_ctx, op_name, size))
+      return err;
+    break;
 
   case Value::ValueType::Invalid:
     return llvm::createStringError("invalid value for %s", op_name);
@@ -1302,8 +1325,9 @@ static llvm::Error Evaluate_DW_OP_piece(EvalContext &eval_ctx,
       return llvm::createStringError("invalid value type");
     case Value::ValueType::FileAddress:
       if (eval_ctx.target) {
-        curr_piece_source_value.ConvertToLoadAddress(eval_ctx.module_sp.get(),
-                                                     eval_ctx.target);
+        curr_piece_source_value.ConvertToLoadAddress(
+            eval_ctx.module_sp.get(), eval_ctx.target,
+            eval_ctx.exe_ctx ? eval_ctx.exe_ctx->GetThreadPtr() : nullptr);
         addr = scalar.ULongLong(LLDB_INVALID_ADDRESS);
       } else {
         return llvm::createStringError(
@@ -1316,10 +1340,23 @@ static llvm::Error Evaluate_DW_OP_piece(EvalContext &eval_ctx,
     case Value::ValueType::LoadAddress: {
       if (eval_ctx.target) {
         if (curr_piece.ResizeData(piece_byte_size) == piece_byte_size) {
-          if (eval_ctx.target->ReadMemory(
-                  Address(addr), curr_piece.GetBuffer().GetBytes(),
-                  piece_byte_size, error,
-                  /*force_live_memory=*/false) != piece_byte_size) {
+          // An address of another address space is not one that the target
+          // can look up, so the process reads it.
+          const ProcessAddress process_addr =
+              curr_piece_source_value.GetValueType() ==
+                      Value::ValueType::LoadAddress
+                  ? curr_piece_source_value.GetLoadProcessAddress(
+                        eval_ctx.exe_ctx)
+                  : ProcessAddress(addr);
+          const size_t bytes_read =
+              process_addr.IsInDefaultAddressSpace() || !eval_ctx.process
+                  ? eval_ctx.target->ReadMemory(
+                        Address(addr), curr_piece.GetBuffer().GetBytes(),
+                        piece_byte_size, error, /*force_live_memory=*/false)
+                  : eval_ctx.process->ReadMemory(
+                        process_addr, curr_piece.GetBuffer().GetBytes(),
+                        piece_byte_size, error);
+          if (bytes_read != piece_byte_size) {
             const char *addr_type =
                 (curr_piece_source_value_type == Value::ValueType::LoadAddress)
                     ? "load"

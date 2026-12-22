@@ -269,7 +269,8 @@ bool ValueObjectVariable::UpdateValue() {
 
         // If we have a file address, convert it to a load address if we can.
         if (value_type == Value::ValueType::FileAddress && process_is_alive)
-          m_value.ConvertToLoadAddress(GetModule().get(), target);
+          m_value.ConvertToLoadAddress(GetModule().get(), target,
+                                       exe_ctx.GetThreadPtr());
 
         if (!CanProvideValue()) {
           // this value object represents an aggregate type whose children have

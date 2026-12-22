@@ -19,6 +19,7 @@
 #include "lldb/Target/Process.h"
 #include "lldb/Target/SectionLoadList.h"
 #include "lldb/Target/Target.h"
+#include "lldb/Target/Thread.h"
 #include "lldb/Utility/ConstString.h"
 #include "lldb/Utility/DataBufferHeap.h"
 #include "lldb/Utility/DataExtractor.h"
@@ -56,7 +57,8 @@ Value::Value(const void *bytes, int len)
 Value::Value(const Value &v)
     : m_value(v.m_value), m_compiler_type(v.m_compiler_type),
       m_context(v.m_context), m_value_type(v.m_value_type),
-      m_context_type(v.m_context_type), m_data_buffer() {
+      m_address_space(v.m_address_space), m_context_type(v.m_context_type),
+      m_data_buffer() {
   const uintptr_t rhs_value =
       (uintptr_t)v.m_value.ULongLong(LLDB_INVALID_ADDRESS);
   if ((rhs_value != 0) &&
@@ -74,6 +76,7 @@ Value &Value::operator=(const Value &rhs) {
     m_compiler_type = rhs.m_compiler_type;
     m_context = rhs.m_context;
     m_value_type = rhs.m_value_type;
+    m_address_space = rhs.m_address_space;
     m_context_type = rhs.m_context_type;
     const uintptr_t rhs_value =
         (uintptr_t)rhs.m_value.ULongLong(LLDB_INVALID_ADDRESS);
@@ -327,6 +330,7 @@ Status Value::GetValueAsData(ExecutionContext *exe_ctx, DataExtractor &data,
 
   Status error;
   lldb::addr_t address = LLDB_INVALID_ADDRESS;
+  lldb::addr_space_t address_space = LLDB_DEFAULT_ADDRESS_SPACE_ID;
   AddressType address_type = eAddressTypeFile;
   Address file_so_addr;
   const CompilerType &ast_type = GetCompilerType();
@@ -386,7 +390,9 @@ Status Value::GetValueAsData(ExecutionContext *exe_ctx, DataExtractor &data,
               "can't read load address (invalid process)");
         }
       } else {
-        address = m_value.ULongLong(LLDB_INVALID_ADDRESS);
+        const ProcessAddress load_address = GetLoadProcessAddress(exe_ctx);
+        address = load_address.GetValue();
+        address_space = load_address.GetAddressSpace();
         address_type = eAddressTypeLoad;
         data.SetByteOrder(
             process->GetTarget().GetArchitecture().GetByteOrder());
@@ -424,8 +430,11 @@ Status Value::GetValueAsData(ExecutionContext *exe_ctx, DataExtractor &data,
           ObjectFile *objfile = module->GetObjectFile();
           if (objfile) {
             Address so_addr(address, objfile->GetSectionList());
-            addr_t load_address =
-                so_addr.GetLoadAddress(exe_ctx->GetTargetPtr());
+            Thread *thread = exe_ctx->GetThreadPtr();
+            const ProcessAddress process_address =
+                thread ? thread->GetProcessAddress(so_addr)
+                       : so_addr.GetProcessAddress(exe_ctx->GetTargetPtr());
+            addr_t load_address = process_address.GetValue();
             bool process_launched_and_stopped =
                 exe_ctx->GetProcessPtr()
                     ? StateIsStoppedState(exe_ctx->GetProcessPtr()->GetState(),
@@ -436,6 +445,7 @@ Status Value::GetValueAsData(ExecutionContext *exe_ctx, DataExtractor &data,
                 process_launched_and_stopped) {
               resolved = true;
               address = load_address;
+              address_space = process_address.GetAddressSpace();
               address_type = eAddressTypeLoad;
               data.SetByteOrder(
                   exe_ctx->GetTargetRef().GetArchitecture().GetByteOrder());
@@ -568,8 +578,8 @@ Status Value::GetValueAsData(ExecutionContext *exe_ctx, DataExtractor &data,
         Process *process = exe_ctx->GetProcessPtr();
 
         if (process) {
-          const size_t bytes_read =
-              process->ReadMemory(address, dst, byte_size, error);
+          const size_t bytes_read = process->ReadMemory(
+              ProcessAddress(address, address_space), dst, byte_size, error);
           if (bytes_read != byte_size)
             error = Status::FromErrorStringWithFormat(
                 "read memory from 0x%" PRIx64 " failed (%u of %u bytes read)",
@@ -642,6 +652,7 @@ void Value::Clear() {
   m_value.Clear();
   m_compiler_type.Clear();
   m_value_type = ValueType::Scalar;
+  m_address_space.reset();
   m_context = nullptr;
   m_context_type = ContextType::Invalid;
   m_data_buffer.Clear();
@@ -677,7 +688,24 @@ const char *Value::GetContextTypeAsCString(ContextType context_type) {
   llvm_unreachable("enum cases exhausted.");
 }
 
-void Value::ConvertToLoadAddress(Module *module, Target *target) {
+lldb::addr_space_t
+Value::GetPointerAddressSpace(const ExecutionContext *exe_ctx) {
+  if (exe_ctx)
+    if (Thread *thread = exe_ctx->GetThreadPtr())
+      if (ProcessSP process_sp = thread->GetProcess())
+        return process_sp->GetPointerAddressSpace(thread->GetID());
+  return LLDB_DEFAULT_ADDRESS_SPACE_ID;
+}
+
+ProcessAddress
+Value::GetLoadProcessAddress(const ExecutionContext *exe_ctx) const {
+  return ProcessAddress(m_value.ULongLong(LLDB_INVALID_ADDRESS),
+                        m_address_space ? *m_address_space
+                                        : GetPointerAddressSpace(exe_ctx));
+}
+
+void Value::ConvertToLoadAddress(Module *module, Target *target,
+                                 Thread *thread) {
   if (!module || !target || (GetValueType() != ValueType::FileAddress))
     return;
 
@@ -688,12 +716,14 @@ void Value::ConvertToLoadAddress(Module *module, Target *target) {
   Address so_addr;
   if (!module->ResolveFileAddress(file_addr, so_addr))
     return;
-  lldb::addr_t load_addr = so_addr.GetLoadAddress(target);
-  if (load_addr == LLDB_INVALID_ADDRESS)
+  const ProcessAddress load_addr = thread ? thread->GetProcessAddress(so_addr)
+                                          : so_addr.GetProcessAddress(target);
+  if (load_addr.GetValue() == LLDB_INVALID_ADDRESS)
     return;
 
   SetValueType(Value::ValueType::LoadAddress);
-  GetScalar() = load_addr;
+  GetScalar() = load_addr.GetValue();
+  SetAddressSpace(load_addr.GetAddressSpace());
 }
 
 void ValueList::PushValue(const Value &value) { m_values.push_back(value); }

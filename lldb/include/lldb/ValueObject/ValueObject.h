@@ -582,6 +582,10 @@ public:
   /// child as well.
   void SetName(std::string name) { m_name = std::move(name); }
 
+  /// An address and what it is an address of. A load address is an address
+  /// of the default address space: LLDB_INVALID_ADDRESS stands for one of
+  /// another address space, which a caller reads with
+  /// GetProcessAddressOf or GetPointerProcessAddress.
   struct AddrAndType {
     lldb::addr_t address = LLDB_INVALID_ADDRESS;
     AddressType type = eAddressTypeInvalid;
@@ -589,14 +593,44 @@ public:
 
   virtual AddrAndType GetAddressOf(bool scalar_is_load_address = true);
 
+  /// Get the address in the process that this object is at, in its address
+  /// space: the memory of a variable of a thread is in the address space that
+  /// has the pointers of the thread (\see Value::GetLoadProcessAddress).
+  ///
+  /// \return
+  ///     The address, or LLDB_INVALID_ADDRESS if the object is not in the
+  ///     memory of the process.
+  ProcessAddress GetProcessAddressOf();
+
+  /// Get the address in the process that this object, a pointer or a
+  /// reference, points to.
+  ///
+  /// The address is in the address space of the pointee type if it names one
+  /// (\see Process::PointerToLoadAddress). Otherwise a pointer that the
+  /// process has in memory points to the address space that it is in, and
+  /// one that it does not have there is a pointer of the thread of this
+  /// object (\see Process::GetPointerAddressSpace).
+  ///
+  /// \param[out] address_type
+  ///     What the address is an address of. The address space only applies
+  ///     to eAddressTypeLoad.
+  ProcessAddress GetPointerProcessAddress(AddressType *address_type = nullptr);
+
   /// Remove ptrauth bits from address if the type has a ptrauth qualifier.
   std::optional<lldb::addr_t> GetStrippedPointerValue(lldb::addr_t address);
 
   AddrAndType GetPointerValue();
 
-  /// Map \p pointer to the process load address of its pointee using the
-  /// pointee's address space.
-  AddrAndType MapPointerToLoadAddress(AddrAndType pointer);
+  /// Get the load address of \a so_addr for the thread of this object
+  /// (\see Thread::GetProcessAddress), or without a thread the one that it
+  /// has if its section is loaded in one address space.
+  ProcessAddress ResolveProcessAddress(const Address &so_addr);
+
+  /// Get the address of the default address space that the process has
+  /// \a address at, which is the address itself or one in a flat aperture of
+  /// its address space (\see Process::PointerToLoadAddress), or
+  /// LLDB_INVALID_ADDRESS if the default address space does not have it.
+  lldb::addr_t GetDefaultSpaceLoadAddress(const ProcessAddress &address);
 
   lldb::ValueObjectSP GetSyntheticChild(llvm::StringRef key) const;
 

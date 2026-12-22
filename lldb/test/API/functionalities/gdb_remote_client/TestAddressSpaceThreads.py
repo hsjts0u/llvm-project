@@ -143,7 +143,36 @@ class TestAddressSpaceThreads(GDBRemoteTestBase):
         for read in responder.address_space_reads:
             self.assertRegex(read, ";address_space:%x;$" % NODE_SPACE)
 
+        # An address that a command takes with no address space is a pointer of
+        # the selected thread, so the command reads it in the address space
+        # that lists the thread.
+        process.SetSelectedThread(thread)
+        responder.default_reads.clear()
+        responder.address_space_reads.clear()
+        self.runCmd("memory read --count 4 0x9000", check=False)
+        self.assertNotIn(0x9000, responder.default_reads)
+        self.assertNotEqual(responder.address_space_reads, [])
+        self.assertRegex(
+            responder.address_space_reads[0],
+            "^[mx]9000,[0-9a-f]+;address_space:%x;$" % NODE_SPACE,
+        )
+
+        # An expression would use the memory of the default address space for
+        # the pointers of the thread, so it is not evaluated.
+        self.expect(
+            "expression -- 1 + 1",
+            error=True,
+            substrs=[
+                "expressions are not supported for a thread whose pointers "
+                "are in address space %d" % NODE_SPACE
+            ],
+        )
+
         # The first thread is still in no list.
         responder.address_space_reads.clear()
         process.GetThreadByID(1).GetNumFrames()
+        self.assertEqual(responder.address_space_reads, [])
+        process.SetSelectedThread(process.GetThreadByID(1))
+        self.runCmd("memory read --count 4 0x9000", check=False)
+        self.assertIn(0x9000, responder.default_reads)
         self.assertEqual(responder.address_space_reads, [])

@@ -125,7 +125,16 @@ bool ValueObjectChild::UpdateValue() {
               .AnySet(lldb::eTypeInstanceIsPointer);
 
       if (parent->GetCompilerType().ShouldTreatScalarValueAsAddress()) {
-        lldb::addr_t addr = parent->GetPointerValue().address;
+        // The parent points to the child, which is in the address space that
+        // the pointer points to.
+        AddressType pointer_type = eAddressTypeInvalid;
+        const ProcessAddress pointer =
+            parent->GetPointerProcessAddress(&pointer_type);
+        lldb::addr_t addr = pointer.GetValue();
+        m_value.SetAddressSpace(
+            pointer_type == eAddressTypeLoad
+                ? std::optional<lldb::addr_space_t>(pointer.GetAddressSpace())
+                : std::nullopt);
         // The language runtime knows how a pointer that is an instance of the
         // parent's type refers to the instance.
         if (parent_type_flags.AnySet(lldb::eTypeInstanceIsPointer))
@@ -164,6 +173,10 @@ bool ValueObjectChild::UpdateValue() {
           m_value.SetValueType(Value::ValueType::Scalar);
           break;
         }
+      } else {
+        // A child that is a part of its parent is in the address space that
+        // the parent is in.
+        m_value.SetAddressSpace(parent->GetValue().GetAddressSpace());
       }
       switch (m_value.GetValueType()) {
       case Value::ValueType::Invalid:

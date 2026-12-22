@@ -15,6 +15,7 @@
 
 #include "lldb/Core/Module.h"
 #include "lldb/Core/Progress.h"
+#include "lldb/Core/Value.h"
 #include "lldb/Expression/DiagnosticManager.h"
 #include "lldb/Expression/ExpressionVariable.h"
 #include "lldb/Expression/IRExecutionUnit.h"
@@ -164,6 +165,19 @@ UserExpression::Evaluate(ExecutionContext &exe_ctx,
                   "allow evaluating expressions ==");
     set_error(Status::FromErrorString(
         "expression evaluation is not allowed in this context"));
+    return lldb::eExpressionSetupError;
+  }
+
+  // An expression reads, writes and allocates memory at plain addresses,
+  // which are addresses of the default address space. The pointers of this
+  // thread are not, so the expression would use the wrong memory.
+  if (const lldb::addr_space_t address_space =
+          Value::GetPointerAddressSpace(&exe_ctx);
+      address_space != LLDB_DEFAULT_ADDRESS_SPACE_ID) {
+    set_error(Status::FromErrorStringWithFormatv(
+        "expressions are not supported for a thread whose pointers are in "
+        "address space {0}; use 'frame variable' to read its variables",
+        address_space));
     return lldb::eExpressionSetupError;
   }
 
@@ -439,6 +453,20 @@ UserExpression::Execute(DiagnosticManager &diagnostic_manager,
                         lldb::ExpressionVariableSP &result_var) {
   Debugger *debugger =
       exe_ctx.GetTargetPtr() ? &exe_ctx.GetTargetPtr()->GetDebugger() : nullptr;
+
+  // An expression reads, writes and allocates memory at plain addresses,
+  // which are addresses of the default address space. The pointers of this
+  // thread are not, so the expression would use the wrong memory.
+  if (const lldb::addr_space_t address_space =
+          Value::GetPointerAddressSpace(&exe_ctx);
+      address_space != LLDB_DEFAULT_ADDRESS_SPACE_ID) {
+    diagnostic_manager.Printf(
+        lldb::eSeverityError,
+        "expressions are not supported for a thread whose pointers are in "
+        "address space %" PRIu64,
+        (uint64_t)address_space);
+    return lldb::eExpressionSetupError;
+  }
 
   Progress progress("Running expression",
                     m_options.IsForUtilityExpr() ? "LLDB utility" : m_expr_text,

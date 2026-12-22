@@ -149,12 +149,16 @@ struct MockProcess : Process {
   using addr_t = lldb::addr_t;
 
   MockMemory m_memory;
+  /// The addresses that were read.
+  std::vector<ProcessAddress> m_reads;
+  using Process::SetAddressSpaces;
 
   MockProcess(lldb::TargetSP target_sp, lldb::ListenerSP listener_sp,
               MockMemory memory)
       : Process(target_sp, listener_sp), m_memory(std::move(memory)) {}
   size_t DoReadMemory(const ProcessAddress &process_addr, void *buf,
                       size_t size, Status &error) override {
+    m_reads.push_back(process_addr);
     addr_t vm_addr = process_addr.GetValue();
     auto expected_memory = m_memory.ReadMemory(vm_addr, size);
     if (!expected_memory) {
@@ -1956,6 +1960,45 @@ TEST_F(DWARFExpressionMockProcessTest, DW_OP_deref) {
   // Memory location: *0x4.
   EXPECT_THAT_EXPECTED(Evaluate({DW_OP_lit4}, {}, {}, &exe_ctx),
                        ExpectScalar(Scalar(4)));
+}
+
+// An address that an expression computes for a thread is a pointer of the
+// thread, which is an address of the address space that lists the thread.
+TEST_F(DWARFExpressionMockProcessTest, DW_OP_deref_pointer_of_thread) {
+  MockMemory::Map memory = {
+      {{0x4, 4}, {0x4, 0x5, 0x6, 0x7}},
+  };
+  TestContext test_ctx;
+  ASSERT_TRUE(
+      CreateTestContext(&test_ctx, "i386-pc-linux", {}, std::move(memory)));
+  auto *process = static_cast<MockProcess *>(test_ctx.process_sp.get());
+  const lldb::addr_space_t pointer_space = 3;
+  process->SetAddressSpaces({{"pointers",
+                              pointer_space,
+                              false,
+                              std::nullopt,
+                              {test_ctx.thread_sp->GetID()}}});
+
+  // The thread reads the memory in its address space, and the address that
+  // the expression gives is in it too.
+  ExecutionContext thread_ctx(test_ctx.thread_sp);
+  llvm::Expected<Value> result =
+      Evaluate({DW_OP_lit4, DW_OP_deref}, {}, {}, &thread_ctx);
+  ASSERT_THAT_EXPECTED(result, ExpectLoadAddress(0x07060504));
+  EXPECT_THAT(process->m_reads,
+              testing::ElementsAre(ProcessAddress(0x4, pointer_space)));
+  EXPECT_EQ(result->GetAddressSpace(), std::nullopt);
+  EXPECT_EQ(result->GetLoadProcessAddress(&thread_ctx),
+            ProcessAddress(0x07060504, pointer_space));
+
+  // Without a thread, the memory is in the default address space.
+  process->m_reads.clear();
+  ExecutionContext process_ctx(test_ctx.process_sp);
+  result = Evaluate({DW_OP_lit4, DW_OP_deref}, {}, {}, &process_ctx);
+  ASSERT_THAT_EXPECTED(result, ExpectLoadAddress(0x07060504));
+  EXPECT_THAT(process->m_reads, testing::ElementsAre(ProcessAddress(0x4)));
+  EXPECT_EQ(result->GetLoadProcessAddress(&process_ctx),
+            ProcessAddress(0x07060504));
 }
 
 TEST_F(DWARFExpressionMockProcessTest, DW_OP_deref_address_size) {

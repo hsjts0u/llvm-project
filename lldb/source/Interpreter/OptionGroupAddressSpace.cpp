@@ -8,6 +8,7 @@
 
 #include "lldb/Interpreter/OptionGroupAddressSpace.h"
 
+#include "lldb/Core/Value.h"
 #include "lldb/Host/OptionParser.h"
 #include "lldb/Target/ExecutionContext.h"
 #include "lldb/Target/Process.h"
@@ -20,11 +21,19 @@ using namespace lldb_private;
 static const uint32_t SHORT_OPTION_ADDRESS_SPACE = 0x61737063; // 'aspc'
 
 static constexpr OptionDefinition g_option_table[] = {
-    {LLDB_OPT_SET_1, false, "address-space", SHORT_OPTION_ADDRESS_SPACE,
-     OptionParser::eRequiredArgument, nullptr, {}, 0, eArgTypeName,
+    {LLDB_OPT_SET_1,
+     false,
+     "address-space",
+     SHORT_OPTION_ADDRESS_SPACE,
+     OptionParser::eRequiredArgument,
+     nullptr,
+     {},
+     0,
+     eArgTypeName,
      "The name of the address space of the address. An address in a thread "
      "specific address space is for the selected thread. Defaults to the "
-     "default address space."},
+     "address space that has the pointers of the selected thread, which is the "
+     "default address space unless an address space lists the thread."},
 };
 
 OptionGroupAddressSpace::OptionGroupAddressSpace() = default;
@@ -49,8 +58,10 @@ void OptionGroupAddressSpace::OptionParsingStarting(
 llvm::Expected<ProcessAddress>
 OptionGroupAddressSpace::GetProcessAddress(const ExecutionContext &exe_ctx,
                                            lldb::addr_t addr) const {
+  // An address without an address space is a pointer of the selected
+  // thread, which is an address of the address space that lists the thread.
   if (!m_address_space.OptionWasSet())
-    return ProcessAddress(addr);
+    return ProcessAddress(addr, Value::GetPointerAddressSpace(&exe_ctx));
 
   Process *process = exe_ctx.GetProcessPtr();
   if (!process)

@@ -11,6 +11,7 @@
 
 #include "lldb/Symbol/CompilerType.h"
 #include "lldb/Utility/DataBufferHeap.h"
+#include "lldb/Utility/ProcessAddress.h"
 #include "lldb/Utility/RegisterInfo.h"
 #include "lldb/Utility/Scalar.h"
 #include "lldb/Utility/Status.h"
@@ -20,6 +21,7 @@
 
 #include "llvm/ADT/APInt.h"
 
+#include <optional>
 #include <vector>
 
 #include <cstdint>
@@ -30,6 +32,8 @@ class DataExtractor;
 class ExecutionContext;
 class Module;
 class Stream;
+class Target;
+class Thread;
 class Type;
 class Variable;
 }
@@ -142,7 +146,21 @@ public:
   static const char *GetContextTypeAsCString(ContextType context_type);
 
   /// Convert this value's file address to a load address, if possible.
-  void ConvertToLoadAddress(Module *module, Target *target);
+  void ConvertToLoadAddress(Module *module, Target *target,
+                            Thread *thread = nullptr);
+
+  std::optional<lldb::addr_space_t> GetAddressSpace() const {
+    return m_address_space;
+  }
+
+  void SetAddressSpace(std::optional<lldb::addr_space_t> address_space) {
+    m_address_space = address_space;
+  }
+
+  ProcessAddress GetLoadProcessAddress(const ExecutionContext *exe_ctx) const;
+
+  static lldb::addr_space_t
+  GetPointerAddressSpace(const ExecutionContext *exe_ctx);
 
   bool GetData(DataExtractor &data);
 
@@ -181,6 +199,18 @@ protected:
   CompilerType m_compiler_type;
   void *m_context = nullptr;
   ValueType m_value_type = ValueType::Scalar;
+  /// The address space of m_value when it is a load address.
+  ///
+  /// Without one, the load address is a pointer of the thread that reads it,
+  /// such as the address of a local variable that a location expression
+  /// computed from the registers of the thread. GetLoadProcessAddress puts it
+  /// in the address space that lists that thread.
+  ///
+  /// A value has one where the thread does not decide it: the load address
+  /// of a file address, what a pointer whose type names an address space
+  /// points to, a part of an object that has one, and an address that a
+  /// language runtime found in the default address space.
+  std::optional<lldb::addr_space_t> m_address_space;
   ContextType m_context_type = ContextType::Invalid;
   DataBufferHeap m_data_buffer;
 };

@@ -260,9 +260,12 @@ bool ValueObjectDynamicValue::UpdateValue() {
       // Otherwise we have a legitimate address on the target. Point to the load
       // address.
       m_address = dynamic_address;
+      // The language runtime found the address with plain addresses, which
+      // are addresses of the default address space.
       lldb::TargetSP target_sp(GetTargetSP());
       lldb::addr_t load_address = m_address.GetLoadAddress(target_sp.get());
       m_value.GetScalar() = load_address;
+      m_value.SetAddressSpace(LLDB_DEFAULT_ADDRESS_SPACE_ID);
     }
   }
 

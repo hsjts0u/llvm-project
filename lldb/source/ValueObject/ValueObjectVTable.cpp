@@ -94,8 +94,11 @@ protected:
 
     // Set our value to be the load address of the function pointer in memory
     // and our type to be the function pointer type.
+    // It was read at a plain address, which is one of the default address
+    // space.
     m_value.SetValueType(Value::ValueType::LoadAddress);
     m_value.GetScalar() = vtable_entry_addr;
+    m_value.SetAddressSpace(LLDB_DEFAULT_ADDRESS_SPACE_ID);
 
     // See if our resolved address points to a function in the debug info. If
     // it does, then we can report the type as a function prototype for this
@@ -261,6 +264,7 @@ bool ValueObjectVTable::UpdateValue() {
 
   m_value.SetValueType(Value::ValueType::LoadAddress);
   m_value.GetScalar() = parent->GetAddressOf().address;
+  m_value.SetAddressSpace(LLDB_DEFAULT_ADDRESS_SPACE_ID);
   auto type_system_or_err =
       target_sp->GetScratchTypeSystemForLanguage(eLanguageTypeC_plus_plus);
   if (type_system_or_err) {
