@@ -486,7 +486,7 @@ CPPLanguageRuntime::GetStepThroughTrampolinePlan(Thread &thread,
     Address func_start_address =
         sc.function ? sc.function->GetAddress() : symbol->GetAddress();
     lldb::addr_t func_start =
-        func_start_address.GetLoadAddress(target_sp.get());
+        thread.GetProcessAddress(func_start_address).GetValue();
 
     if (func_start == LLDB_INVALID_ADDRESS)
       return ret_plan_sp;

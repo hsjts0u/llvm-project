@@ -162,6 +162,12 @@ public:
   ///   The Address object set to the current PC value.
   virtual Address GetFrameCodeAddressForSymbolication();
 
+  /// Get the load address of \a so_addr for the thread of this frame
+  /// (\see Thread::GetProcessAddress), which runs the copy of the code that
+  /// its address space has. Without a thread, an address has a load address
+  /// if its section is loaded in one address space.
+  ProcessAddress GetProcessAddress(const Address &so_addr);
+
   /// Change the pc value for a given thread.
   ///
   /// Change the current pc value for the frame on this thread.
@@ -172,7 +178,7 @@ public:
   /// \return
   ///     true if the pc was changed.  false if this failed -- possibly
   ///     because this frame is not a live StackFrame.
-  virtual bool ChangePC(lldb::addr_t pc);
+  virtual bool ChangePC(const ProcessAddress &pc);
 
   /// Provide a SymbolContext for this StackFrame's current pc value.
   ///

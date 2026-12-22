@@ -191,7 +191,12 @@ public:
   ///     Returns true if the Address param was filled in.
   bool GetPCForSymbolication(Address &address);
 
-  bool SetPC(uint64_t pc);
+  /// Make the thread run the code at \a pc.
+  ///
+  /// \return
+  ///     false if the thread cannot run that code, or if the write of the pc
+  ///     register failed.
+  bool SetPC(const ProcessAddress &pc);
 
   bool SetPC(Address addr);
 

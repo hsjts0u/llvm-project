@@ -786,7 +786,7 @@ static llvm::Error Evaluate_DW_OP_entry_value(EvalContext &eval_ctx,
     // parent frame.
     if (return_pc.GetValue() == LLDB_INVALID_ADDRESS) {
       return_pc =
-          parent_frame->GetFrameCodeAddress().GetProcessAddress(&target);
+          thread->GetProcessAddress(parent_frame->GetFrameCodeAddress());
       LLDB_LOG(log, "immediate ancestor with pc = {0:x}", return_pc.GetValue());
     }
 

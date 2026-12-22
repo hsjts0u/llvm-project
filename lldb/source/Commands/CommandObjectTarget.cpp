@@ -3128,10 +3128,13 @@ protected:
                 }
                 if (set_pc) {
                   ThreadList &thread_list = process->GetThreadList();
+                  ThreadSP thread_sp = thread_list.GetSelectedThread();
                   RegisterContextSP reg_context(
-                      thread_list.GetSelectedThread()->GetRegisterContext());
-                  addr_t file_entry_addr = file_entry.GetLoadAddress(target);
-                  if (!reg_context->SetPC(file_entry_addr)) {
+                      thread_sp->GetRegisterContext());
+                  const ProcessAddress file_entry_process_addr =
+                      thread_sp->GetProcessAddress(file_entry);
+                  addr_t file_entry_addr = file_entry_process_addr.GetValue();
+                  if (!reg_context->SetPC(file_entry_process_addr)) {
                     result.AppendErrorWithFormat("failed to set PC value to "
                                                  "0x%" PRIx64,
                                                  file_entry_addr);

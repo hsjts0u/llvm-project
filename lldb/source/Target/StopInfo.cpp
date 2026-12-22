@@ -116,8 +116,7 @@ void StopInfo::SkipOverTrapInstruction() {
       arch_plugin->IsValidTrapInstruction(platform_opcode, inst_bytes)) {
     LLDB_LOG(log, "stepping over breakpoint in inferior to new pc: {}",
              pc + platform_opcode.size());
-    // A register holds a bare address.
-    reg_ctx_sp->SetPC((pc + platform_opcode.size()).GetValue());
+    reg_ctx_sp->SetPC(pc + platform_opcode.size());
   }
 }
 

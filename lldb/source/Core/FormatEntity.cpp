@@ -479,6 +479,12 @@ static bool DumpAddressAndContent(Stream &s, const SymbolContext *sc,
   Target *target = Target::GetTargetFromContexts(exe_ctx, sc);
 
   addr_t vaddr = addr.GetLoadAddress(target);
+  if (vaddr == LLDB_INVALID_ADDRESS && exe_ctx) {
+    if (Thread *thread = exe_ctx->GetThreadPtr())
+      if (std::optional<addr_t> pointer =
+              thread->GetPointer(thread->GetProcessAddress(addr)))
+        vaddr = *pointer;
+  }
   if (vaddr == LLDB_INVALID_ADDRESS)
     vaddr = addr.GetFileAddress();
   if (vaddr == LLDB_INVALID_ADDRESS)
@@ -547,6 +553,11 @@ static bool DumpAddressOffsetFromFunction(Stream &s, const SymbolContext *sc,
         if (target) {
           addr_t func_load_addr = func_addr.GetLoadAddress(target);
           addr_t addr_load_addr = format_addr.GetLoadAddress(target);
+          // Addresses of two modules have an offset between their load
+          // addresses only, which they have in the default address space.
+          if (func_load_addr == LLDB_INVALID_ADDRESS ||
+              addr_load_addr == LLDB_INVALID_ADDRESS)
+            return false;
           if (addr_load_addr > func_load_addr ||
               (addr_load_addr == func_load_addr && print_zero_offsets)) {
             s.Printf("%s+%s%" PRIu64, addr_offset_padding, addr_offset_padding,

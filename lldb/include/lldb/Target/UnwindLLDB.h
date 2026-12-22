@@ -122,7 +122,7 @@ protected:
 
 private:
   struct Cursor {
-    lldb::addr_t start_pc =
+    ProcessAddress start_pc =
         LLDB_INVALID_ADDRESS; // The start address of the function/symbol for
                               // this frame - current pc if unknown
     lldb::addr_t cfa = LLDB_INVALID_ADDRESS; // The canonical frame address for

@@ -80,3 +80,36 @@ TEST(AddressSpaceTest, ApertureRoundTrip) {
   ASSERT_THAT_EXPECTED(parsed_plain, llvm::Succeeded());
   EXPECT_EQ(parsed_plain->flat_aperture, std::nullopt);
 }
+
+TEST(AddressSpaceTest, ThreadsRoundTrip) {
+  AddressSpaceInfo info{"node", 3, /*is_thread_specific=*/false, std::nullopt,
+                        /*threads=*/{7, 8}};
+  llvm::Expected<AddressSpaceInfo> parsed = llvm::json::parse<AddressSpaceInfo>(
+      ToString(toJSON(info)), "AddressSpaceInfo");
+  ASSERT_THAT_EXPECTED(parsed, llvm::Succeeded());
+  EXPECT_EQ(parsed->threads, info.threads);
+
+  // An address space that lists no thread omits the key.
+  AddressSpaceInfo plain{"global", 1, /*is_thread_specific=*/false};
+  EXPECT_EQ(toJSON(plain).getAsObject()->get("threads"), nullptr);
+}
+
+TEST(AddressSpaceTest, ThreadSpecificWithThreadsFails) {
+  // The listed threads share the memory of the address space, so a thread
+  // specific one cannot list any.
+  llvm::Expected<AddressSpaceInfo> parsed = llvm::json::parse<AddressSpaceInfo>(
+      R"({"name":"local","space_id":3,"is_thread_specific":true,)"
+      R"("threads":[7]})",
+      "AddressSpaceInfo");
+  EXPECT_THAT_EXPECTED(
+      parsed, llvm::FailedWithMessage(testing::HasSubstr(
+                  "a thread specific address space cannot list threads")));
+
+  // An empty list is the same as no list.
+  EXPECT_THAT_EXPECTED(
+      llvm::json::parse<AddressSpaceInfo>(
+          R"({"name":"local","space_id":3,"is_thread_specific":true,)"
+          R"("threads":[]})",
+          "AddressSpaceInfo"),
+      llvm::Succeeded());
+}

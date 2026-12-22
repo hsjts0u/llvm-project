@@ -102,7 +102,7 @@ ProcessAddress RegisterContext::GetPCProcessAddress(uint64_t fail_value) {
   if (TargetSP target_sp = m_thread.CalculateTarget())
     pc = target_sp->GetOpcodeLoadAddress(pc, AddressClass::eCode);
 
-  return pc;
+  return m_thread.GetPointerProcessAddress(pc);
 }
 
 uint64_t RegisterContext::GetPC(uint64_t fail_value) {
@@ -115,10 +115,13 @@ uint64_t RegisterContext::GetThreadPointer(uint64_t fail_value) {
   return ReadRegisterAsUnsigned(reg, fail_value);
 }
 
-bool RegisterContext::SetPC(uint64_t pc) {
+bool RegisterContext::SetPC(const ProcessAddress &pc) {
+  std::optional<lldb::addr_t> pointer = m_thread.GetPointer(pc);
+  if (!pointer)
+    return false;
   uint32_t reg = ConvertRegisterKindToRegisterNumber(eRegisterKindGeneric,
                                                      LLDB_REGNUM_GENERIC_PC);
-  bool success = WriteRegisterFromUnsigned(reg, pc);
+  bool success = WriteRegisterFromUnsigned(reg, *pointer);
   if (success) {
     StackFrameSP frame_sp(
         m_thread.GetFrameWithConcreteFrameIndex(m_concrete_frame_idx));
@@ -150,11 +153,15 @@ bool RegisterContext::SetPC(Address addr) {
   TargetSP target_sp = m_thread.CalculateTarget();
   Target *target = target_sp.get();
 
-  lldb::addr_t callAddr = addr.GetCallableLoadAddress(target);
-  if (callAddr == LLDB_INVALID_ADDRESS)
+  if (!target)
+    return false;
+  const ProcessAddress process_addr = m_thread.GetProcessAddress(addr);
+  if (process_addr.GetValue() == LLDB_INVALID_ADDRESS)
     return false;
 
-  return SetPC(callAddr);
+  const lldb::addr_t callable_value = target->GetCallableLoadAddress(
+      process_addr.GetValue(), addr.GetAddressClass());
+  return SetPC(process_addr + (callable_value - process_addr.GetValue()));
 }
 
 uint64_t RegisterContext::GetSP(uint64_t fail_value) {
@@ -341,7 +348,8 @@ Status RegisterContext::ReadRegisterValueFromMemory(
 
     // Read the memory
     const uint32_t bytes_read =
-        process_sp->ReadMemory(src_addr, src.data(), src_len, error);
+        process_sp->ReadMemory(m_thread.GetPointerProcessAddress(src_addr),
+                               src.data(), src_len, error);
 
     // Make sure the memory read succeeded...
     if (bytes_read != src_len) {
@@ -394,7 +402,8 @@ Status RegisterContext::WriteRegisterValueToMemory(
       return Status::FromErrorString("byte copy failed.");
     } else {
       const uint32_t bytes_written =
-          process_sp->WriteMemory(dst_addr, dst.data(), bytes_copied, error);
+          process_sp->WriteMemory(m_thread.GetPointerProcessAddress(dst_addr),
+                                  dst.data(), bytes_copied, error);
       if (bytes_written != bytes_copied) {
         if (error.Success()) {
           // This might happen if we read _some_ bytes but not all

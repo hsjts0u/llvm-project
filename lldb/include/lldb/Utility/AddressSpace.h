@@ -43,6 +43,7 @@ struct AddressSpaceInfo {
   lldb::addr_space_t space_id = 0;
   bool is_thread_specific = false;
   std::optional<FlatAperture> flat_aperture = std::nullopt;
+  std::vector<lldb::tid_t> threads = {};
 };
 
 bool fromJSON(const llvm::json::Value &value, AddressSpaceInfo &data,

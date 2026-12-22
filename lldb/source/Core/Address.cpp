@@ -29,6 +29,7 @@
 #include "lldb/Target/Process.h"
 #include "lldb/Target/SectionLoadList.h"
 #include "lldb/Target/Target.h"
+#include "lldb/Target/Thread.h"
 #include "lldb/Utility/AnsiTerminal.h"
 #include "lldb/Utility/ConstString.h"
 #include "lldb/Utility/DataExtractor.h"
@@ -506,6 +507,13 @@ bool Address::Dump(Stream *s, ExecutionContextScope *exe_scope, DumpStyle style,
           llvm_arch == llvm::Triple::mips64 ||
           llvm_arch == llvm::Triple::mips64el)
         load_addr = GetCallableLoadAddress(target);
+    }
+
+    if (load_addr == LLDB_INVALID_ADDRESS && exe_scope) {
+      if (ThreadSP thread_sp = exe_scope->CalculateThread())
+        if (std::optional<addr_t> pointer =
+                thread_sp->GetPointer(thread_sp->GetProcessAddress(*this)))
+          load_addr = *pointer;
     }
 
     if (load_addr == LLDB_INVALID_ADDRESS) {

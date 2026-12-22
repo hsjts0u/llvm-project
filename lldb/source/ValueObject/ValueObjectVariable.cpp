@@ -26,6 +26,7 @@
 #include "lldb/Target/Process.h"
 #include "lldb/Target/RegisterContext.h"
 #include "lldb/Target/Target.h"
+#include "lldb/Target/Thread.h"
 #include "lldb/Utility/DataExtractor.h"
 #include "lldb/Utility/RegisterValue.h"
 #include "lldb/Utility/Scalar.h"
@@ -186,10 +187,14 @@ bool ValueObjectVariable::UpdateValue() {
     if (!expr_list.IsAlwaysValidSingleExpr()) {
       SymbolContext sc;
       variable->CalculateSymbolContext(&sc);
-      if (sc.function)
+      if (sc.function) {
         // A location list is only given the pc relative to this address.
+        Thread *thread = exe_ctx.GetThreadPtr();
         loclist_base_load_addr =
-            sc.function->GetAddress().GetProcessAddress(target).GetValue();
+            (thread ? thread->GetProcessAddress(sc.function->GetAddress())
+                    : sc.function->GetAddress().GetProcessAddress(target))
+                .GetValue();
+      }
     }
     Value old_value(m_value);
     llvm::Expected<Value> maybe_value = expr_list.Evaluate(

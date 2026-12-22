@@ -49,6 +49,21 @@ bool ThreadPlanCallFunction::ConstructorSetup(
 
   Log *log = GetLog(LLDBLog::Step);
 
+  // The plan reads and writes the stack and sets the pc with plain addresses,
+  // which are addresses of the default address space. The pointers of this
+  // thread are not, so the call would use the wrong memory.
+  if (const lldb::addr_space_t address_space =
+          process_sp->GetPointerAddressSpace(thread.GetID());
+      address_space != LLDB_DEFAULT_ADDRESS_SPACE_ID) {
+    m_constructor_errors.Printf(
+        "Cannot call a function on a thread whose pointers are in address "
+        "space %" PRIu64 ".",
+        (uint64_t)address_space);
+    LLDB_LOGF(log, "ThreadPlanCallFunction(%p): %s.", static_cast<void *>(this),
+              m_constructor_errors.GetData());
+    return false;
+  }
+
   SetBreakpoints();
 
   m_function_sp = thread.GetRegisterContext()->GetSP() - abi->GetRedZoneSize();

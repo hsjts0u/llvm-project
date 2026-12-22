@@ -49,8 +49,7 @@ ThreadPlanStepThrough::ThreadPlanStepThrough(Thread &thread,
 
     if (return_frame_sp) {
       m_backstop_addr =
-          return_frame_sp->GetFrameCodeAddress().GetProcessAddress(
-              thread.CalculateTarget().get());
+          thread.GetProcessAddress(return_frame_sp->GetFrameCodeAddress());
       Breakpoint *return_bp =
           m_process.GetTarget()
               .CreateBreakpoint(m_backstop_addr, true, false)

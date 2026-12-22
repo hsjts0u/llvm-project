@@ -64,9 +64,7 @@ public:
 
   bool GetCFA(lldb::addr_t &cfa);
 
-  bool GetStartPC(lldb::addr_t &start_pc);
-
-  bool ReadPC(lldb::addr_t &start_pc);
+  bool ReadPC(ProcessAddress &start_pc);
 
   // Indicates whether this frame *behaves* like frame zero -- the currently
   // executing frame -- or not.  This can be true in the middle of the stack

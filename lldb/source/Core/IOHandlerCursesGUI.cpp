@@ -6827,8 +6827,8 @@ public:
         if (frame)
           window.Printf("Frame: %3u  PC = 0x%16.16" PRIx64,
                         frame->GetFrameIndex(),
-                        frame->GetFrameCodeAddress().GetOpcodeLoadAddress(
-                            exe_ctx.GetTargetPtr()));
+                        frame->GetProcessAddress(frame->GetFrameCodeAddress())
+                            .GetValue());
       } else if (state == eStateExited) {
         const char *exit_desc = process->GetExitDescription();
         const int exit_status = process->GetExitStatus();

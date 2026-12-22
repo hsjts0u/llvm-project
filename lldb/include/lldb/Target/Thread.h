@@ -25,6 +25,7 @@
 #include "lldb/Utility/Broadcaster.h"
 #include "lldb/Utility/CompletionRequest.h"
 #include "lldb/Utility/Event.h"
+#include "lldb/Utility/ProcessAddress.h"
 #include "lldb/Utility/ScriptedMetadata.h"
 #include "lldb/Utility/StructuredData.h"
 #include "lldb/Utility/UnimplementedError.h"
@@ -509,6 +510,35 @@ public:
   }
 
   virtual lldb::RegisterContextSP GetRegisterContext() = 0;
+
+  /// Get the address in the process that \a pointer, a pointer of this thread
+  /// such as its pc, a return address or its stack pointer, points to: the
+  /// pointer in the address space that lists the thread
+  /// (\see Process::GetPointerAddressSpace).
+  ProcessAddress GetPointerProcessAddress(lldb::addr_t pointer);
+
+  /// Get the pointer that this thread has for \a address, the reverse of
+  /// \ref GetPointerProcessAddress.
+  ///
+  /// This does not translate between address spaces. A caller that has a bare
+  /// pointer of the thread makes its address with
+  /// \ref GetPointerProcessAddress, and one that has code that can be loaded
+  /// in another address space gets the copy of the thread from its Address
+  /// with \ref GetProcessAddress.
+  ///
+  /// \return
+  ///     The pointer, or std::nullopt if \a address is not in the address
+  ///     space that lists the thread.
+  std::optional<lldb::addr_t> GetPointer(const ProcessAddress &address);
+
+  /// Get the load address of \a so_addr for this thread: the one in the
+  /// address space that lists the thread if its section is loaded there, such
+  /// as the copy of a function that the thread runs. A section that is not
+  /// loaded there is where it is loaded if that is in one address space, and
+  /// has no load address for the thread if it is loaded in more than one. An
+  /// address without a section is a pointer of the thread
+  /// (\see GetPointerProcessAddress).
+  ProcessAddress GetProcessAddress(const Address &so_addr);
 
   virtual lldb::RegisterContextSP
   CreateRegisterContextForFrame(StackFrame *frame) = 0;

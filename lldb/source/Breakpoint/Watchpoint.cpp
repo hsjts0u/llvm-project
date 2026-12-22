@@ -116,13 +116,13 @@ bool Watchpoint::SetupVariableWatchpointDisabler(StackFrameSP frame_sp) const {
   if (!target_sp)
     return false;
 
-  Address return_address(return_frame_sp->GetFrameCodeAddress());
-  lldb::addr_t return_addr = return_address.GetLoadAddress(target_sp.get());
-  if (return_addr == LLDB_INVALID_ADDRESS)
+  const Address return_address(return_frame_sp->GetFrameCodeAddress());
+  if (return_frame_sp->GetProcessAddress(return_address).GetValue() ==
+      LLDB_INVALID_ADDRESS)
     return false;
 
   BreakpointSP bp_sp = target_sp->CreateBreakpoint(
-      return_addr, /*internal=*/true, /*request_hardware=*/false);
+      return_address, /*internal=*/true, /*request_hardware=*/false);
   if (!bp_sp || !bp_sp->HasResolvedLocations())
     return false;
 

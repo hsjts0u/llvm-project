@@ -120,8 +120,8 @@ StackFrame::StackFrame(const ThreadSP &thread_sp, user_id_t frame_idx,
     : m_thread_wp(thread_sp), m_frame_index(frame_idx),
       m_concrete_frame_index(unwind_frame_index),
       m_reg_context_sp(reg_context_sp),
-      m_id(pc_addr.GetProcessAddress(thread_sp->CalculateTarget().get()), cfa,
-           nullptr, thread_sp->GetProcess().get()),
+      m_id(thread_sp->GetProcessAddress(pc_addr), cfa, nullptr,
+           thread_sp->GetProcess().get()),
       m_frame_code_addr(pc_addr), m_sc(), m_flags(), m_frame_base(),
       m_frame_base_error(), m_cfa_is_valid(true),
       m_stack_frame_kind(StackFrame::Kind::Regular), m_artificial(false),
@@ -245,10 +245,12 @@ Address StackFrame::GetFrameCodeAddressForSymbolication() {
     // actual load address and re-compute the section.  We're working with
     // a 'noreturn' function at the end of a section.
     TargetSP target_sp = CalculateTarget();
-    if (target_sp) {
+    const ProcessAddress load_addr = GetProcessAddress(lookup_addr);
+    if (target_sp && load_addr.GetValue() != LLDB_INVALID_ADDRESS) {
       const ProcessAddress addr_minus_one =
-          lookup_addr.GetOpcodeProcessAddress(target_sp.get(),
-                                              AddressClass::eCode) -
+          ProcessAddress(target_sp->GetOpcodeLoadAddress(load_addr.GetValue(),
+                                                         AddressClass::eCode),
+                         load_addr.GetAddressSpace()) -
           1;
       lookup_addr.SetOpcodeLoadAddress(addr_minus_one, target_sp.get());
     }
@@ -256,13 +258,19 @@ Address StackFrame::GetFrameCodeAddressForSymbolication() {
   return lookup_addr;
 }
 
-bool StackFrame::ChangePC(addr_t pc) {
+ProcessAddress StackFrame::GetProcessAddress(const Address &so_addr) {
+  if (ThreadSP thread_sp = GetThread())
+    return thread_sp->GetProcessAddress(so_addr);
+  return so_addr.GetProcessAddress(CalculateTarget().get());
+}
+
+bool StackFrame::ChangePC(const ProcessAddress &pc) {
   std::lock_guard<std::recursive_mutex> guard(m_mutex);
   // We can't change the pc value of a history stack frame - it is immutable.
   if (IsHistorical())
     return false;
-  m_frame_code_addr.SetRawAddress(pc);
-  m_frame_code_addr_space = LLDB_DEFAULT_ADDRESS_SPACE_ID;
+  m_frame_code_addr.SetRawAddress(pc.GetValue());
+  m_frame_code_addr_space = pc.GetAddressSpace();
   m_sc.Clear(false);
   m_flags.Reset(0);
   ThreadSP thread_sp(GetThread());
@@ -602,9 +610,8 @@ llvm::Error StackFrame::GetFrameBaseValue(Scalar &frame_base) {
       addr_t loclist_base_addr = LLDB_INVALID_ADDRESS;
       if (!m_sc.function->GetFrameBaseExpression().IsAlwaysValidSingleExpr())
         // A location list is only given the pc relative to this address.
-        loclist_base_addr = m_sc.function->GetAddress()
-                                .GetProcessAddress(exe_ctx.GetTargetPtr())
-                                .GetValue();
+        loclist_base_addr =
+            GetProcessAddress(m_sc.function->GetAddress()).GetValue();
 
       llvm::Expected<Value> expr_value =
           m_sc.function->GetFrameBaseExpression().Evaluate(
@@ -1279,8 +1286,7 @@ StackFrame::GuessValueForRegisterAndOffset(llvm::StringRef reg,
 
   AddressRange unused_range;
   if (!function->GetRangeContainingLoadAddress(
-          GetFrameCodeAddress().GetProcessAddress(target_sp.get()), *target_sp,
-          unused_range))
+          GetProcessAddress(GetFrameCodeAddress()), *target_sp, unused_range))
     return ValueObjectSP();
 
   const char *plugin_name = nullptr;
@@ -1427,7 +1433,7 @@ void StackFrame::Dump(Stream *strm, bool show_frame_index,
   strm->Printf("0x%0*" PRIx64 " ",
                target ? (target->GetArchitecture().GetAddressByteSize() * 2)
                       : 16,
-               GetFrameCodeAddress().GetLoadAddress(target));
+               GetProcessAddress(GetFrameCodeAddress()).GetValue());
   GetSymbolContext(eSymbolContextEverything);
   const bool show_module = true;
   const bool show_inline = true;

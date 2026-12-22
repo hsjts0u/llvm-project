@@ -11,6 +11,7 @@
 #include "lldb/Symbol/Function.h"
 #include "lldb/Target/RegisterContext.h"
 #include "lldb/Target/StackFrame.h"
+#include "lldb/Target/Thread.h"
 #include "llvm/DebugInfo/DWARF/DWARFDebugLoc.h"
 
 using namespace lldb;
@@ -259,8 +260,10 @@ DWARFExpressionList::GetExpressionAtPC(ExecutionContext *exe_ctx,
     return llvm::createStringError("invalid PC in frame");
 
   // Only the pc relative to the function matters.
-  addr_t pc_load_addr =
-      pc.GetProcessAddress(exe_ctx->GetTargetPtr()).GetValue();
+  Thread *thread = exe_ctx->GetThreadPtr();
+  addr_t pc_load_addr = (thread ? thread->GetProcessAddress(pc)
+                                : pc.GetProcessAddress(exe_ctx->GetTargetPtr()))
+                            .GetValue();
   const DWARFExpression *entry =
       GetExpressionAtAddress(func_load_addr, pc_load_addr);
   if (!entry)

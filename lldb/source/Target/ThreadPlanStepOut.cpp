@@ -159,7 +159,7 @@ void ThreadPlanStepOut::SetupReturnAddress(
         }
       }
     }
-    m_return_addr = return_address.GetProcessAddress(&m_process.GetTarget());
+    m_return_addr = GetThread().GetProcessAddress(return_address);
 
     if (m_return_addr.GetValue() == LLDB_INVALID_ADDRESS)
       return;

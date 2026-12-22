@@ -1781,6 +1781,7 @@ bool ProcessGDBRemote::DoUpdateThreadList(ThreadList &old_thread_list,
   threads.reserve(num_thread_ids);
   llvm::DenseSet<lldb::tid_t> seen_tids;
   seen_tids.reserve(num_thread_ids);
+  bool has_new_thread = false;
   for (size_t i = 0; i < num_thread_ids; ++i) {
     lldb::tid_t tid = m_thread_ids[i];
     // A stub should list each thread ID once. Skip an ID that the stub
@@ -1792,6 +1793,7 @@ bool ProcessGDBRemote::DoUpdateThreadList(ThreadList &old_thread_list,
     auto pos = old_threads.find(tid);
     if (pos == old_threads.end()) {
       thread_sp = CreateThread(tid);
+      has_new_thread = true;
       LLDB_LOG_VERBOSE(log, "Making new thread: {0} for thread ID: {1:x}.",
                        thread_sp.get(), thread_sp->GetID());
     } else {
@@ -1804,6 +1806,11 @@ bool ProcessGDBRemote::DoUpdateThreadList(ThreadList &old_thread_list,
     SetThreadPc(thread_sp, i);
     threads.push_back(std::move(thread_sp));
   }
+
+  // An address space lists the threads whose pointers are its addresses, and
+  // a new thread is in the list of none that the process has read.
+  if (has_new_thread)
+    UpdateAddressSpaces();
 
   // A thread list keeps its threads in index ID order. Sort the threads once
   // and append them, since inserting each thread in that order would shift the
@@ -2241,9 +2248,8 @@ ThreadSP ProcessGDBRemote::SetThreadStopInfo(
               thread_sp->SetThreadHitBreakpointSite();
 
             if (bp_site_sp->ValidForThisThread(*thread_sp)) {
-              // A register holds a bare address.
               if (m_breakpoint_pc_offset != 0)
-                thread_sp->GetRegisterContext()->SetPC(pc.GetValue());
+                thread_sp->GetRegisterContext()->SetPC(pc);
               thread_sp->SetStopInfo(
                   StopInfo::CreateStopReasonWithBreakpointSiteID(
                       *thread_sp, bp_site_sp->GetID()));
@@ -3670,7 +3676,7 @@ void ProcessGDBRemote::UpdateAddressSpaces() {
   llvm::Expected<std::vector<AddressSpaceInfo>> address_spaces =
       m_gdb_comm.GetAddressSpaces();
   if (address_spaces)
-    m_address_spaces = std::move(*address_spaces);
+    SetAddressSpaces(std::move(*address_spaces));
   else
     LLDB_LOG_ERROR(GetLog(GDBRLog::Process), address_spaces.takeError(),
                    "keeping the address spaces of the process: {0}");

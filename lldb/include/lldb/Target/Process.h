@@ -19,6 +19,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -2072,6 +2073,10 @@ public:
   llvm::Expected<AddressSpaceInfo>
   GetAddressSpaceInfo(lldb::addr_space_t address_space_id);
 
+  /// Get the address space that lists the thread \a tid as one whose pointers
+  /// are its addresses, or the default address space if none does.
+  lldb::addr_space_t GetPointerAddressSpace(lldb::tid_t tid) const;
+
   /// Map target pointer \p pointer in \p address_space to the load address
   /// used to access its pointee. If the process has no address spaces or
   /// defines a flat aperture for \p address_space, the result is in the
@@ -3625,9 +3630,16 @@ protected:
   ThreadList
       m_extended_thread_list; ///< Constituent for extended threads that may be
                               /// generated, cleared on natural stops
+  /// Set the address spaces of this process, and the address space of the
+  /// pointers of each thread that one of them lists.
+  void SetAddressSpaces(std::vector<AddressSpaceInfo> address_spaces);
+
   /// A list of address spaces for this process. Empty for single address space
   /// processes.
   std::vector<AddressSpaceInfo> m_address_spaces;
+  /// The address space of the pointers of each thread that an address space
+  /// lists, by thread id.
+  std::unordered_map<lldb::tid_t, lldb::addr_space_t> m_pointer_address_spaces;
   lldb::RunDirection m_base_direction; ///< ThreadPlanBase run direction
   uint32_t m_extended_thread_stop_id; ///< The natural stop id when
                                       ///extended_thread_list was last updated

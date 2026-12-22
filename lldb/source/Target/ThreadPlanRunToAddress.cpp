@@ -25,8 +25,14 @@ ThreadPlanRunToAddress::ThreadPlanRunToAddress(Thread &thread, Address &address,
     : ThreadPlan(ThreadPlan::eKindRunToAddress, "Run to address plan", thread,
                  eVoteNoOpinion, eVoteNoOpinion),
       m_stop_others(stop_others), m_addresses(), m_break_ids() {
-  m_addresses.push_back(
-      address.GetOpcodeProcessAddress(thread.CalculateTarget().get()));
+  const ProcessAddress load_address = thread.GetProcessAddress(address);
+  if (load_address.GetValue() == LLDB_INVALID_ADDRESS)
+    m_addresses.push_back(load_address);
+  else
+    m_addresses.push_back(
+        ProcessAddress(thread.CalculateTarget()->GetOpcodeLoadAddress(
+                           load_address.GetValue(), address.GetAddressClass()),
+                       load_address.GetAddressSpace()));
   SetInitialBreakpoints();
 }
 

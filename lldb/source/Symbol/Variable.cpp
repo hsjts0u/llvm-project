@@ -234,12 +234,11 @@ bool Variable::LocationIsValidForFrame(StackFrame *frame) {
       TargetSP target_sp(frame->CalculateTarget());
 
       const ProcessAddress loclist_base_load_addr =
-          function->GetAddress().GetProcessAddress(target_sp.get());
+          frame->GetProcessAddress(function->GetAddress());
       if (loclist_base_load_addr.GetValue() == LLDB_INVALID_ADDRESS)
         return false;
-      const ProcessAddress pc =
-          frame->GetFrameCodeAddressForSymbolication().GetProcessAddress(
-              target_sp.get());
+      const ProcessAddress pc = frame->GetProcessAddress(
+          frame->GetFrameCodeAddressForSymbolication());
       // The location list is only given the pc relative to the function, so
       // the two have to be in the same address space.
       if (pc.GetAddressSpace() != loclist_base_load_addr.GetAddressSpace())

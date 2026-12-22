@@ -291,9 +291,12 @@ addr_t SBFrame::GetPC() const {
   }
 
   Target *target = exe_ctx->GetTargetPtr();
-  if (StackFrame *frame = exe_ctx->GetFramePtr())
-    return frame->GetFrameCodeAddress().GetOpcodeLoadAddress(
-        target, AddressClass::eCode);
+  if (StackFrame *frame = exe_ctx->GetFramePtr()) {
+    const ProcessAddress pc =
+        frame->GetProcessAddress(frame->GetFrameCodeAddress());
+    if (pc.GetValue() != LLDB_INVALID_ADDRESS && target)
+      return target->GetOpcodeLoadAddress(pc.GetValue(), AddressClass::eCode);
+  }
 
   return addr;
 }
@@ -310,8 +313,12 @@ bool SBFrame::SetPC(addr_t new_pc) {
   }
 
   if (StackFrame *frame = exe_ctx->GetFramePtr())
-    if (RegisterContextSP reg_ctx_sp = frame->GetRegisterContext())
-      return reg_ctx_sp->SetPC(new_pc);
+    if (RegisterContextSP reg_ctx_sp = frame->GetRegisterContext()) {
+      ThreadSP thread_sp = frame->GetThread();
+      return reg_ctx_sp->SetPC(thread_sp
+                                   ? thread_sp->GetPointerProcessAddress(new_pc)
+                                   : ProcessAddress(new_pc));
+    }
 
   return error_ret_val;
 }

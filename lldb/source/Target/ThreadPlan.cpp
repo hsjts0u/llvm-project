@@ -309,7 +309,10 @@ llvm::Expected<std::vector<ProcessAddress>> lldb_private::GetStepUntilAddresses(
 
   std::vector<ProcessAddress> until_addrs;
   auto add_if_in_scope = [&](const Address &addr) {
-    const ProcessAddress load_addr = addr.GetProcessAddress(target_sp.get());
+    ThreadSP thread_sp = frame.GetThread();
+    const ProcessAddress load_addr =
+        thread_sp ? thread_sp->GetProcessAddress(addr)
+                  : addr.GetProcessAddress(target_sp.get());
     if (load_addr.GetValue() != LLDB_INVALID_ADDRESS &&
         frame.IsAddressInFrameScope(addr))
       until_addrs.push_back(load_addr);

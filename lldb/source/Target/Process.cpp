@@ -7492,6 +7492,23 @@ void Process::SetAddressableBitMasks(AddressableBits bit_masks) {
   }
 }
 
+void Process::SetAddressSpaces(std::vector<AddressSpaceInfo> address_spaces) {
+  m_address_spaces = std::move(address_spaces);
+  m_pointer_address_spaces.clear();
+  // A thread is in the list of at most one address space. The first one wins
+  // if a plugin lists it in more.
+  for (const AddressSpaceInfo &info : m_address_spaces)
+    for (lldb::tid_t tid : info.threads)
+      m_pointer_address_spaces.try_emplace(tid, info.space_id);
+}
+
+lldb::addr_space_t Process::GetPointerAddressSpace(lldb::tid_t tid) const {
+  auto pos = m_pointer_address_spaces.find(tid);
+  if (pos == m_pointer_address_spaces.end())
+    return LLDB_DEFAULT_ADDRESS_SPACE_ID;
+  return pos->second;
+}
+
 llvm::Expected<AddressSpaceInfo>
 Process::GetAddressSpaceInfo(llvm::StringRef address_space_name) {
   if (m_address_spaces.empty())

@@ -886,6 +886,19 @@ Each dictionary has the following keys:
 * `name`: the human readable name of the address space.
 * `space_id`: the integer identifier of the address space.
 * `is_thread_specific`: true if the address space is thread specific.
+* `threads` (optional): the ids, in base 10, of the threads whose pointers are
+  addresses of this address space. lldb takes the pc and the return addresses
+  of such a thread, and the addresses at which the thread saved its registers
+  on its stack, as addresses of this address space and not of the default one.
+  It still reads the other memory of the thread, such as its variables, in the
+  default address space. lldb does not call functions on such a thread, because
+  it does so with memory of the default address space. The threads share the
+  memory of the address space, so the same address names the same memory for
+  each of them. A thread specific address space therefore cannot have this key,
+  and lldb rejects a response in which one does. A thread is in at most one
+  such list. lldb reads the lists when it connects, and again at a stop that
+  has a thread that it did not know, so a server lists a thread from the first
+  stop that reports it.
 
 The client only sends this packet when the server advertised `address-spaces+`
 in its `qSupported` response. If a server that advertised the feature has no

@@ -1864,7 +1864,7 @@ protected:
         return;
       }
 
-      if (!reg_ctx->SetPC(callAddr)) {
+      if (!reg_ctx->SetPC(thread->GetPointerProcessAddress(callAddr))) {
         result.AppendErrorWithFormat("Error changing PC value for thread %d",
                                      thread->GetIndexID());
         return;

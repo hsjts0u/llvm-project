@@ -156,7 +156,13 @@ void RegisterContextUnwind::InitializeZerothFrame() {
     return;
   }
 
-  addr_t current_pc = reg_ctx_sp->GetPC();
+  // Read the pc as the thread has it, a code pointer. It becomes the address
+  // of the code that it points to once the ABI has fixed it up, as it does for
+  // the pc of the other frames.
+  addr_t current_pc = reg_ctx_sp->ReadRegisterAsUnsigned(
+      reg_ctx_sp->ConvertRegisterKindToRegisterNumber(eRegisterKindGeneric,
+                                                      LLDB_REGNUM_GENERIC_PC),
+      LLDB_INVALID_ADDRESS);
 
   if (current_pc == LLDB_INVALID_ADDRESS) {
     m_frame_type = eNotAValidFrame;
@@ -165,6 +171,8 @@ void RegisterContextUnwind::InitializeZerothFrame() {
   }
 
   Process *process = exe_ctx.GetProcessPtr();
+  current_pc = process->GetTarget().GetOpcodeLoadAddress(current_pc,
+                                                         AddressClass::eCode);
 
   // Let ABIs fixup code addresses to make sure they are valid. In ARM ABIs
   // this will strip bit zero in case we read a PC from memory or from the LR.
@@ -173,6 +181,10 @@ void RegisterContextUnwind::InitializeZerothFrame() {
   // exist.)
   if (ABISP abi_sp = process->GetABI())
     current_pc = abi_sp->FixCodeAddress(current_pc);
+
+  const ProcessAddress process_pc =
+      m_thread.GetPointerProcessAddress(current_pc);
+  current_pc = process_pc.GetValue();
 
   std::shared_ptr<const UnwindPlan> lang_runtime_plan_sp =
       LanguageRuntime::GetRuntimeUnwindPlan(m_thread, this,
@@ -183,7 +195,7 @@ void RegisterContextUnwind::InitializeZerothFrame() {
 
   // Initialize m_current_pc, an Address object, based on current_pc, an
   // addr_t.
-  m_current_pc.SetLoadAddress(current_pc, &process->GetTarget());
+  m_current_pc.SetLoadAddress(process_pc, &process->GetTarget());
 
   // If we don't have a Module for some reason, we're not going to find
   // symbol/function information - just stick in some reasonable defaults and
@@ -399,6 +411,10 @@ void RegisterContextUnwind::InitializeNonZerothFrame() {
   if (abi_sp)
     pc = abi_sp->FixCodeAddress(pc);
 
+  const ProcessAddress process_pc = m_thread.GetPointerProcessAddress(pc);
+  pc = process_pc.GetValue();
+  const lldb::addr_space_t pc_space = process_pc.GetAddressSpace();
+
   if (log) {
     UNWIND_LOG(log, "pc = {0:x}", pc);
     addr_t reg_val;
@@ -424,7 +440,8 @@ void RegisterContextUnwind::InitializeNonZerothFrame() {
   }
 
   const bool allow_section_end = true;
-  m_current_pc.SetLoadAddress(pc, &process->GetTarget(), allow_section_end);
+  m_current_pc.SetLoadAddress(process_pc, &process->GetTarget(),
+                              allow_section_end);
 
   // If we don't have a Module for some reason, we're not going to find
   // symbol/function information - just stick in some reasonable defaults and
@@ -440,7 +457,7 @@ void RegisterContextUnwind::InitializeNonZerothFrame() {
     // Test the pc value to see if we know it's in an unmapped/non-executable
     // region of memory.
     uint32_t permissions;
-    if (process->GetLoadAddressPermissions(pc, permissions) &&
+    if (process->GetLoadAddressPermissions(process_pc, permissions) &&
         (permissions & ePermissionsExecutable) == 0) {
       // If this is the second frame off the stack, we may have unwound the
       // first frame incorrectly.  But using the architecture default unwind
@@ -503,7 +520,8 @@ void RegisterContextUnwind::InitializeNonZerothFrame() {
 
         // m_cfa should point into the stack memory; if we can query memory
         // region permissions, see if the memory is allocated & readable.
-        if (process->GetLoadAddressPermissions(m_cfa, permissions) &&
+        if (process->GetLoadAddressPermissions(
+                m_thread.GetPointerProcessAddress(m_cfa), permissions) &&
             (permissions & ePermissionsReadable) == 0) {
           m_frame_type = eNotAValidFrame;
           UNWIND_LOG(
@@ -595,7 +613,8 @@ void RegisterContextUnwind::InitializeNonZerothFrame() {
                "lookup; old symbol was {1}",
                pc, GetSymbolOrFunctionName(m_sym_ctx));
     Address temporary_pc;
-    temporary_pc.SetLoadAddress(pc - 1, &process->GetTarget());
+    temporary_pc.SetLoadAddress(ProcessAddress(pc - 1, pc_space),
+                                &process->GetTarget());
     m_sym_ctx.Clear(false);
     m_sym_ctx_valid = temporary_pc.ResolveFunctionScope(m_sym_ctx);
 
@@ -607,13 +626,16 @@ void RegisterContextUnwind::InitializeNonZerothFrame() {
   // start_pc and record no offset.
   if (m_sym_ctx_valid) {
     m_start_pc = m_sym_ctx.GetFunctionOrSymbolAddress();
-    m_current_offset = pc - m_start_pc.GetLoadAddress(&process->GetTarget());
+    m_current_offset =
+        pc - m_start_pc.GetProcessAddress(&process->GetTarget(), pc_space)
+                 .GetValue();
     m_current_offset_backed_up_one = m_current_offset;
     if (decr_pc_and_recompute_addr_range &&
         m_current_offset_backed_up_one != 0) {
       --*m_current_offset_backed_up_one;
       if (m_sym_ctx_valid) {
-        m_current_pc.SetLoadAddress(pc - 1, &process->GetTarget());
+        m_current_pc.SetLoadAddress(ProcessAddress(pc - 1, pc_space),
+                                    &process->GetTarget());
       }
     }
   } else {
@@ -872,9 +894,9 @@ RegisterContextUnwind::GetFullUnwindPlanForFrame() {
        (m_sym_ctx.function == nullptr && m_sym_ctx.symbol == nullptr)) &&
       m_behaves_like_zeroth_frame && m_current_pc.IsValid()) {
     uint32_t permissions;
-    addr_t current_pc_addr =
-        m_current_pc.GetLoadAddress(exe_ctx.GetTargetPtr());
-    if (current_pc_addr == 0 ||
+    const ProcessAddress current_pc_addr =
+        m_thread.GetProcessAddress(m_current_pc);
+    if (current_pc_addr.GetValue() == 0 ||
         (process &&
          process->GetLoadAddressPermissions(current_pc_addr, permissions) &&
          (permissions & ePermissionsExecutable) == 0)) {
@@ -2141,14 +2163,10 @@ void RegisterContextUnwind::PropagateTrapHandlerFlagFromUnwindPlan(
 
     UNWIND_LOG(log, "Symbol is now {0}", GetSymbolOrFunctionName(m_sym_ctx));
 
-    ExecutionContext exe_ctx(m_thread.shared_from_this());
-    Process *process = exe_ctx.GetProcessPtr();
-    Target *target = &process->GetTarget();
-
     if (m_sym_ctx_valid) {
       m_start_pc = m_sym_ctx.GetFunctionOrSymbolAddress();
-      m_current_offset = m_current_pc.GetLoadAddress(target) -
-                         m_start_pc.GetLoadAddress(target);
+      m_current_offset = m_thread.GetProcessAddress(m_current_pc).GetValue() -
+                         m_thread.GetProcessAddress(m_start_pc).GetValue();
     }
   }
 }
@@ -2255,8 +2273,8 @@ bool RegisterContextUnwind::ReadFrameAddress(
     for (unsigned i = 0; i < max_iterations; ++i) {
       lldb::addr_t candidate_addr =
           return_address_hint + i * process.GetAddressByteSize();
-      llvm::Expected<lldb::addr_t> candidate =
-          process.ReadPointerFromMemory(candidate_addr);
+      llvm::Expected<lldb::addr_t> candidate = process.ReadPointerFromMemory(
+          m_thread.GetPointerProcessAddress(candidate_addr));
       if (!candidate) {
         LLDB_LOG_ERROR(log, candidate.takeError(),
                        "Cannot read memory at {1:x}: {0}", candidate_addr);
@@ -2264,7 +2282,8 @@ bool RegisterContextUnwind::ReadFrameAddress(
       }
       Address addr;
       uint32_t permissions;
-      if (process.GetLoadAddressPermissions(*candidate, permissions) &&
+      if (process.GetLoadAddressPermissions(
+              m_thread.GetPointerProcessAddress(*candidate), permissions) &&
           permissions & lldb::ePermissionsExecutable) {
         address = candidate_addr;
         UNWIND_LOG(log, "Heuristically found CFA: {0:x}", address);
@@ -2513,34 +2532,13 @@ RegisterContextUnwind::SharedPtr RegisterContextUnwind::GetPrevFrame() const {
   return m_parent_unwind.GetRegisterContextForFrameNum(m_frame_number + 1);
 }
 
-// Retrieve the address of the start of the function of THIS frame
-
-bool RegisterContextUnwind::GetStartPC(addr_t &start_pc) {
-  if (!IsValid())
-    return false;
-
-  if (!m_start_pc.IsValid()) {
-        bool read_successfully = ReadPC (start_pc);
-        if (read_successfully)
-        {
-            ProcessSP process_sp (m_thread.GetProcess());
-            if (process_sp)
-            {
-              if (ABISP abi_sp = process_sp->GetABI())
-                start_pc = abi_sp->FixCodeAddress(start_pc);
-            }
-        }
-        return read_successfully;
-  }
-  start_pc = m_start_pc.GetLoadAddress(CalculateTarget().get());
-  return true;
-}
-
 // Retrieve the current pc value for THIS frame, as saved by the NEXT frame.
 
-bool RegisterContextUnwind::ReadPC(addr_t &pc) {
+bool RegisterContextUnwind::ReadPC(ProcessAddress &process_pc) {
   if (!IsValid())
     return false;
+
+  addr_t pc = LLDB_INVALID_ADDRESS;
 
   bool above_trap_handler = false;
   if (GetNextFrame().get() && GetNextFrame()->IsValid() &&
@@ -2557,6 +2555,7 @@ bool RegisterContextUnwind::ReadPC(addr_t &pc) {
 
     if (ABISP abi_sp = m_thread.GetProcess()->GetABI())
       pc = abi_sp->FixCodeAddress(pc);
+    process_pc = m_thread.GetPointerProcessAddress(pc);
 
     return !(m_all_registers_available == false &&
              above_trap_handler == false && (pc == 0 || pc == 1));

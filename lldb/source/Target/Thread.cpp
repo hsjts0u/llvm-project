@@ -256,6 +256,49 @@ Thread::~Thread() {
   assert(m_destroy_called);
 }
 
+std::optional<lldb::addr_t> Thread::GetPointer(const ProcessAddress &address) {
+  if (address.GetValue() == LLDB_INVALID_ADDRESS)
+    return std::nullopt;
+  if (ProcessSP process_sp = GetProcess())
+    if (address.GetAddressSpace() !=
+        process_sp->GetPointerAddressSpace(GetID()))
+      return std::nullopt;
+  return address.GetValue();
+}
+
+ProcessAddress Thread::GetProcessAddress(const Address &so_addr) {
+  ProcessSP process_sp = GetProcess();
+  if (!process_sp)
+    return LLDB_INVALID_ADDRESS;
+  Target &target = process_sp->GetTarget();
+  if (!so_addr.GetSection()) {
+    // An address without a section is a pointer that could not be resolved,
+    // so it is a pointer of this thread.
+    const ProcessAddress pointer = so_addr.GetProcessAddress(&target);
+    if (pointer.GetValue() == LLDB_INVALID_ADDRESS)
+      return pointer;
+    return GetPointerProcessAddress(pointer.GetValue());
+  }
+  const ProcessAddress thread_address = so_addr.GetProcessAddress(
+      &target, process_sp->GetPointerAddressSpace(GetID()));
+  if (thread_address.GetValue() != LLDB_INVALID_ADDRESS)
+    return thread_address;
+  // The thread has no copy of the section. The section is at one place for
+  // it only if it is loaded in one address space.
+  return so_addr.GetProcessAddress(&target);
+}
+
+ProcessAddress Thread::GetPointerProcessAddress(lldb::addr_t pointer) {
+  ProcessSP process_sp = GetProcess();
+  if (!process_sp)
+    return pointer;
+  const lldb::addr_space_t address_space =
+      process_sp->GetPointerAddressSpace(GetID());
+  if (address_space == LLDB_DEFAULT_ADDRESS_SPACE_ID)
+    return pointer;
+  return ProcessAddress(pointer, address_space);
+}
+
 void Thread::DestroyThread() {
   m_destroy_called = true;
   m_stop_info_sp.reset();
